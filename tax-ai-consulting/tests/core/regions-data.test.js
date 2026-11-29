@@ -5,12 +5,12 @@ import {
 } from '../../src/core/regions-data.js';
 
 describe('지역 데이터 — 개수·정합성', () => {
-  it('인구감소지역 92곳(2026.10.7 재지정) · 관심지역 18곳 · 접경지역 17곳(2025.3.11 가평·속초 추가) · 시군구 229곳', () => {
+  it('인구감소지역 92곳(2026.10.7 재지정) · 관심지역 18곳 · 접경지역 17곳(2025.3.11 가평·속초 추가) · 시군구 230곳(2026.7.1 인천 개편)', () => {
     expect(DEPOP_AREAS).toHaveLength(92);
     expect(INTEREST_AREAS).toHaveLength(18);
     expect(BORDER_AREAS).toHaveLength(17);
     expect(LOWPRICE_CAPITAL_AREAS).toHaveLength(4);
-    expect(allAreas()).toHaveLength(229);
+    expect(allAreas()).toHaveLength(230);
   });
 
   it('명단의 모든 지역이 시군구 목록에 존재하고 중복이 없다', () => {
@@ -98,12 +98,13 @@ describe('classifyArea — 세법상 지역 분류', () => {
     expect(item('서울', '강남구')).toBeNull();
   });
 
-  it('동두천시(인구감소·수도권 접경) → 가능 / 포천시·인천 동구(수도권 관심지역) → 불가: 관심지역은 비수도권만', () => {
+  it('동두천시(인구감소·수도권 접경) → 가능 / 포천시·인천 제물포구(수도권 관심지역) → 불가: 관심지역은 비수도권만', () => {
     expect(classifyArea('경기', '동두천시').secondHomeOk).toBe(true);
     expect(classifyArea('경기', '포천시').regionKey).toBe('borderCapital');
     expect(classifyArea('경기', '포천시').secondHomeOk).toBe(false);
     expect(classifyArea('전남', '영광군').depop).toBe('depop');      // 고시 표 「인구활력+지역」 칸도 92곳 안
-    expect(classifyArea('인천', '동구').secondHomeOk).toBe(false);
+    expect(classifyArea('인천', '제물포구').depop).toBe('interest');
+    expect(classifyArea('인천', '제물포구').secondHomeOk).toBe(false);
     expect(classifyArea('인천', '강화군').regionKey).toBe('borderCapital');
   });
 
@@ -145,3 +146,29 @@ describe('searchAreas — 이름 검색', () => {
     expect(searchAreas('없는동네')).toEqual([]);
   });
 });
+
+describe('인천 행정체제 개편 (2026.7.1 — 2군 9구)', () => {
+  it('새 구 이름: 제물포구·영종구·서해구·검단구 / 옛 중구·동구·서구는 없음', () => {
+    expect(SIGUNGU['인천']).toHaveLength(11);
+    for (const n of ['제물포구', '영종구', '서해구', '검단구']) expect(SIGUNGU['인천']).toContain(n);
+    for (const n of ['중구', '동구', '서구']) expect(SIGUNGU['인천']).not.toContain(n);
+  });
+  it('새 구는 모두 수도권·접경지역 아님·인구감소지역 아님 → 종부세 지방 저가주택 대상 아님', () => {
+    for (const n of ['영종구', '서해구', '검단구', '제물포구']) {
+      const a = classifyArea('인천', n);
+      expect(a.capital).toBe(true);
+      expect(a.border).toBe(false);
+      expect(a.depop).not.toBe('depop');
+      expect(jongbuLowPriceRegion(a).ok).toBe(false);
+    }
+  });
+  it('옛 이름으로 검색하면 개편 후 이름이 나온다', () => {
+    const names = (q) => searchAreas(q).filter((a) => a.sido === '인천').map((a) => a.name);
+    expect(names('인천 서구')).toEqual(expect.arrayContaining(['서해구', '검단구']));
+    expect(names('인천 동구')).toContain('제물포구');
+    expect(names('인천 중구')).toEqual(expect.arrayContaining(['제물포구', '영종구']));
+    expect(names('검단')).toContain('검단구');
+    expect(searchAreas('부산 동구').some((a) => a.sido === '인천')).toBe(false);
+  });
+});
+
