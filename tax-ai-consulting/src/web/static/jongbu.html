@@ -81,6 +81,18 @@
   .judge-box .notice tr.sep td { background: #eef4fa; color: #1a5276; font-weight: 700; font-size: 12.5px; padding: 5px 9px; }
   .jb-pill { font-size: 12px; font-weight: 800; border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
   .jb-pill.green { background: #e9f7ef; color: #145a32; } .jb-pill.red { background: #fdecea; color: #a93226; } .jb-pill.gray { background: #eef1f4; color: #566573; }
+  .year-card { border-color: var(--navy); background: #f4f8fb; }
+  .year-box { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-top: 16px; background: #fbfcfd; }
+  .year-box h4 { margin: 0 0 8px; font-size: 15px; color: #1a2733; }
+  .year-box h4 small { font-weight: 400; color: #6f8496; font-size: 12.5px; margin-left: 6px; }
+  .year-box .notice th, .year-box .notice td { font-size: 13.5px; padding: 6px 10px; vertical-align: top; }
+  .year-box .rowlabel { white-space: nowrap; }
+  .yb-note { font-size: 12.5px; color: #6f8496; margin-top: 2px; }
+  .yb-sub { margin: 12px 0 4px; font-size: 13.5px; font-weight: 800; color: #1a5276; }
+  .yb-used { margin: 0; padding-left: 18px; }
+  .yb-used li { font-size: 13.5px; line-height: 1.6; margin: 4px 0; }
+  .yb-used span { display: block; color: #47606f; }
+  .yb-used em { font-style: normal; color: #6f8496; font-size: 12.5px; }
   @media (max-width: 900px) { .jb-layout { flex-direction: column; } #jbForm { width: 100%; } .cmp { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -90,13 +102,19 @@
 
 <div class="container">
   <p class="page-intro">
-    개인의 2026년 주택분 종합부동산세를 계산합니다 — <b>단독명의 · 부부 공동명의(각자 계산 vs 1주택 특례 비교) · 다른 집이 더 있는 경우</b>
+    개인의 주택분 종합부동산세를 <b>귀속연도별(2021~2026년)</b> 그 해 규정으로 계산합니다 — <b>단독명의 · 부부 공동명의(각자 계산 vs 1주택 특례 비교) · 다른 집이 더 있는 경우</b>
     (합산배제·상속주택·일시적 2주택·지방 저가주택 자동 판정). 공제할 재산세액은 국세청 산식 그대로, 세부담상한은 전년도 보유세를 넣으면 적용합니다.
     계산 상세의 <b>밑줄 친 항목을 누르면 산식</b>을 볼 수 있습니다. 계산은 브라우저 안에서만 이뤄집니다.
   </p>
 
   <div class="jb-layout">
     <div class="panel" id="jbForm">
+
+      <div class="card year-card">
+        <h4>귀속연도 <span style="font-weight:400;color:#5f7180">(그 해 6월 1일 기준 규정으로 계산)</span></h4>
+        <select id="inYear"></select>
+        <div class="fld-hint" id="yearNote"></div>
+      </div>
 
       <div class="card">
         <h4><i>1</i>계산할 집 <span style="font-weight:400;color:#5f7180">(아래에서 「이 집」은 여기 넣은 집입니다)</span></h4>
@@ -154,6 +172,9 @@
           <div class="fld-hint" id="housesHint" style="margin-bottom:6px"></div>
           <div id="houses"></div>
           <button type="button" class="add-btn" id="addHouse">＋ 집 추가</button>
+          <div class="sub-opts" id="adjTwoBox" hidden>
+            <label><input type="checkbox" id="inAdjTwo"><span>두 집이 모두 <b>조정대상지역</b>에 있습니다 <small>— 2021·2022년에는 조정대상지역 2주택도 중과세율(1.2~6.0%)·세부담상한 300%</small></span></label>
+          </div>
           <div class="apply-box" id="applyBox" hidden>
             <label><input type="checkbox" id="inApplied">
               <span><b>9월 16일~30일에 1세대 1주택자 특례를 신청했습니다</b> (또는 신청할 예정)
