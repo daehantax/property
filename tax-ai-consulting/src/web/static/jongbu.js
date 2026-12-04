@@ -7,11 +7,11 @@
  */
 
 import {
-  calcJongbu, classifyJongbuHouse, priceFromPropertyTaxBase, priceFromPropertyTax, propertyTaxBaseFromTax, JONGBU_RULES,
+  calcJongbu, classifyJongbuHouse, rulesFor, yearSummary, JONGBU_YEARS, SPECIAL_BASIS, priceFromPropertyTaxBase, priceFromPropertyTax, propertyTaxBaseFromTax, JONGBU_RULES,
 } from '../../core/jongbu-calc.js';
 import { SIGUNGU, SIDO_LABEL, classifyArea } from '../../core/regions-data.js';
 import {
-  won, fmt, bindMoneyInputs, moneyVal, initFxDialog, bindFxButtons, AGGR_RATE_TABLE_HTML,
+  won, fmt, bindMoneyInputs, moneyVal, initFxDialog, bindFxButtons,
 } from './notice-ui.js';
 import { PRICE_PRESETS } from './official-price-presets.js';
 
@@ -19,6 +19,8 @@ const $ = (id) => document.getElementById(id);
 const pct = (x) => `${Math.round(x * 1000) / 10}%`;
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 const mode = () => document.querySelector('input[name="mode"]:checked').value;
+const year = () => Number($('inYear').value) || 2026;
+const eokS = (n) => `${n / 100_000_000}억`;
 const priceMode = () => document.querySelector('input[name="priceMode"]:checked').value;
 const showFx = initFxDialog();
 let fxMap = {};
@@ -189,7 +191,7 @@ function verdict(d, i = 0) {
   const h = readHouse(d, i);
   for (const k of ['excl', 'inherit', 'local', 'depop']) d.querySelector(`.s-${k}`).hidden = h.pick !== k;
   d.querySelector('.h-sejongBox').hidden = h.sido !== '세종';
-  const c = classifyJongbuHouse(h);
+  const c = classifyJongbuHouse(h, year());
   const tags = d.querySelector('.area-tags');
   const tagHtml = areaTags(h);
   tags.hidden = !tagHtml;
@@ -213,7 +215,7 @@ function syncApplyBox() {
   const need = mode() === 'multi' && [...document.querySelectorAll('#houses .row-mini')].some((d) => {
     const h = readHouse(d, 0);
     if (!h.price) return false;
-    const k = classifyJongbuHouse(h).kind;
+    const k = classifyJongbuHouse(h, year()).kind;
     return k === 'temp' || k === 'inherit' || k === 'rural' || k === 'depop';
   });
   box.hidden = !need;
@@ -224,6 +226,7 @@ function readHouses() {
     const c = verdict(d, i);
     h.kind = c.kind;
     h.basis = c.basis || '';
+    h.msg = c.msg || '';
     h.card = d;
     return h;
   }).filter((h) => h.price > 0);
@@ -268,19 +271,21 @@ function syncMode() {
 
 /* ── 결과: 고지서식 표 + 산식 팝업 ───────── */
 const rateRow = (r) => {
-  const b = r.three ? JONGBU_RULES.brackets3 : JONGBU_RULES.brackets2;
+  const b = r.brackets;
   const i = b.findIndex(([cap]) => r.base <= cap);
-  return `과세표준 ${won(r.base)} → 최고 적용세율 ${pct(b[i][1])} (${r.three ? '3주택 이상' : '2주택 이하'} 세율표, 구간별 누진 합계)`;
+  return `과세표준 ${won(r.base)} → 최고 적용세율 ${pct(b[i][1])} (${r.year}년 ${r.three ? '중과' : '일반'} 세율표, 구간별 누진 합계)`;
 };
-const HEAVY_TABLE_HTML = `
-  <table>
-    <tr><th class="num">과세표준</th><th class="num">세율</th><th class="num">누진공제</th></tr>
-    <tr><td class="num">12억 이하</td><td class="num">0.5~1.0%</td><td class="num">2주택 이하와 같음</td></tr>
-    <tr><td class="num">25억 이하</td><td class="num">2.0%</td><td class="num">1,440만</td></tr>
-    <tr><td class="num">50억 이하</td><td class="num">3.0%</td><td class="num">3,940만</td></tr>
-    <tr><td class="num">94억 이하</td><td class="num">4.0%</td><td class="num">8,940만</td></tr>
-    <tr><td class="num">94억 초과</td><td class="num">5.0%</td><td class="num">1억 8,340만</td></tr>
-  </table>`;
+/** 그 해 세율표(구간·세율·누진공제)를 표로 */
+function bracketTable(brackets) {
+  let prev = 0, acc = 0;
+  const rows = brackets.map(([cap, rate]) => {
+    const ded = prev * rate - acc;            // 누진공제 = 구간 시작점 × 세율 − 앞 구간까지의 누적세액
+    const row = `<tr><td class="num">${cap === Infinity ? `${eokS(prev)} 초과` : `${eokS(cap)} 이하`}</td><td class="num">${pct(rate)}</td><td class="num">${ded ? won(Math.round(ded)) : '—'}</td></tr>`;
+    if (cap !== Infinity) { acc += (cap - prev) * rate; prev = cap; }
+    return row;
+  }).join('');
+  return `<table><tr><th class="num">과세표준</th><th class="num">세율</th><th class="num">누진공제</th></tr>${rows}</table>`;
+}
 
 /** 한 사람의 계산 결과를 고지서식 표로. key 는 산식 팝업 구분용 접두어 */
 function noticeTable(r, key, { withCredit }) {
@@ -294,16 +299,16 @@ function noticeTable(r, key, { withCredit }) {
   const itemNote = r.items.length > 1 || r.items[0].share < 1
     ? r.items.map((it) => `${esc(it.label)} ${won(it.full)}${it.share < 1 ? ` × ${pct(it.share)}` : ''}`).join(' + ') : '';
   row('공시가격 합계 (내 몫)', r.pub, { note: itemNote });
-  row(`기본공제 (${r.deduct === JONGBU_RULES.deductOneHouse ? '1세대 1주택자 12억' : '개인 9억'})`, Math.min(r.deduct, r.pub), { minus: true });
+  row(`기본공제 (${r.oneHouseDeduct ? '1세대 1주택자' : '개인'} ${eokS(r.deduct)} — ${r.year}년)`, Math.min(r.deduct, r.pub), { minus: true });
   row(`과세표준 = (공시가격 − 공제) × 공정시장가액비율 ${pct(r.fairRatio)}`, r.base);
   if (r.base > 0) {
-    row(`산출세액 (${r.three ? '3주택 이상 세율' : '2주택 이하 세율'})`, r.gross, { fx: 'chulse' });
+    row(`산출세액 (${r.three ? '중과세율' : '일반세율'} ${pct(r.brackets[0][1])}~${pct(r.brackets[r.brackets.length - 1][1])})`, r.gross, { fx: 'chulse' });
     row('공제할 재산세액 (이중과세 조정)', r.propCredit, { fx: 'jaesan', minus: true });
     if (withCredit) row(`세액공제 (연령 ${pct(r.ageRate)} + 장기보유 ${pct(r.holdRate)})`, r.credit, {
       fx: 'gongje', minus: true,
       note: r.creditShare < 1 ? `이 집 몫(${pct(r.creditShare)})의 세액에만 적용` : '',
     });
-    if (r.prevYearTotal > 0) row('세부담상한 초과 차감', r.capReduction, { fx: 'sanghan', minus: true, note: `전년도 보유세 ${won(r.prevYearTotal)} × 150% 한도` });
+    if (r.prevYearTotal > 0) row('세부담상한 초과 차감', r.capReduction, { fx: 'sanghan', minus: true, note: `전년도 보유세 ${won(r.prevYearTotal)} × ${r.capRate * 100}% 한도` });
   }
   row('종합부동산세 (결정세액)', r.jongbu);
   row('농어촌특별세 (종부세 × 20%)', r.rural);
@@ -311,8 +316,8 @@ function noticeTable(r, key, { withCredit }) {
 
   fxMap[`${key}-chulse`] = {
     title: '산출세액 — 누진세율 (종부세법 §9)',
-    html: `<p><b>산식</b>: 과세표준 × 세율 − 누진공제 (속산표)</p>${AGGR_RATE_TABLE_HTML}
-      ${r.three ? `<p style="margin-top:8px"><b>3주택 이상</b>은 과세표준 12억 초과분부터 아래 세율입니다.</p>${HEAVY_TABLE_HTML}` : ''}
+    html: `<p><b>산식</b>: 과세표준 × 세율 − 누진공제 (속산표) — <b>${r.year}년 귀속 ${r.three ? '중과' : '일반'} 세율표</b></p>${bracketTable(r.brackets)}
+      ${r.three ? `<p style="margin-top:8px">${r.year <= 2022 ? '2021~2022년은 <b>3주택 이상 또는 조정대상지역 2주택</b>이면 이 중과세율표를 씁니다.' : '<b>3주택 이상</b>은 과세표준 12억 초과분부터 중과세율입니다.'}</p>` : ''}
       <div class="fx-now">이번 계산: ${rateRow(r)} = <b>${won(r.gross)}</b></div>
       <p style="font-size:13px;color:#5f7180">※ 세율 적용 주택 수에는 합산배제 주택, 상속주택, 일시적 2주택의 신규주택, 지방 저가주택을 세지 않습니다 (국세청 「2026 주택과 세금」 110~111쪽).</p>`,
   };
@@ -341,11 +346,11 @@ function noticeTable(r, key, { withCredit }) {
       <p style="font-size:13px;color:#5f7180">※ 상속주택·신규주택·지방 저가주택 때문에 1주택자로 보는 경우, 그 주택분 세액은 세액공제 대상에서 빠집니다 (책 122쪽).</p>`,
   };
   fxMap[`${key}-sanghan`] = {
-    title: '세부담상한 — 전년 대비 150% (종부세법 §10)',
-    html: `<p>올해 보유세(재산세 + 종부세)가 <b>전년도 보유세 상당액의 150%</b>를 넘으면 초과분은 종부세로 부과하지 않습니다.</p>
-      <div class="fx-formula">상한액 = 전년도 (재산세 + 종부세) 상당액 × 150%
+    title: `세부담상한 — 전년 대비 ${r.capRate * 100}% (종부세법 §10)`,
+    html: `<p>올해 보유세(재산세 + 종부세)가 <b>전년도 보유세 상당액의 ${r.capRate * 100}%</b>를 넘으면 초과분은 종부세로 부과하지 않습니다.</p>
+      <div class="fx-formula">상한액 = 전년도 (재산세 + 종부세) 상당액 × ${r.capRate * 100}%
 차감액 = max(올해 재산세 + 종부세 − 상한액, 0)</div>
-      <div class="fx-now">이번 계산: 상한액 = ${won(r.prevYearTotal)} × 150% = ${won(r.capLimit)}
+      <div class="fx-now">이번 계산: 상한액 = ${won(r.prevYearTotal)} × ${r.capRate * 100}% = ${won(r.capLimit)}
 올해 보유세 = 재산세 ${won(r.propTax)} + 종부세 ${won(r.jongbu + r.capReduction)}
 → 차감액 <b>${won(r.capReduction)}</b></div>`,
   };
@@ -386,6 +391,29 @@ function judgeBox(r) {
   </div>`;
 }
 
+/** 「○○○○년 귀속 적용 규정」 — 그 해 규정 요약과, 이번 계산에 쓰인 특례의 그 해 요건 */
+const USED_NAME = { excl: '합산배제 주택', land: '다른 주택의 부속토지 (§8④ 1호)', temp: '일시적 2주택 (§8④ 2호)', inherit: '상속주택 (§8④ 3호)',
+  inheritRate: '상속주택 (세율 주택 수만 제외)', rural: '지방 저가주택 (§8④ 4호)', depop: '인구감소지역 주택 (조특법 §71의2)' };
+const USED_KEY = { temp: '일시적 2주택', inherit: '상속주택', inheritRate: '상속주택', rural: '지방 저가주택', depop: '인구감소지역 주택' };
+function yearBox(r) {
+  const sum = yearSummary(r.year);
+  const used = lastHouses.filter((h) => h.kind !== 'normal');
+  const usedHtml = used.length ? `<p class="yb-sub">이번 계산에 적용한 특례 — ${r.year}년 당시 내용</p><ul class="yb-used">${used.map((h) => {
+    const rule = sum.find((x) => USED_KEY[h.kind] && x.label.startsWith(USED_KEY[h.kind]));
+    return `<li><b>${esc(h.label)} · ${USED_NAME[h.kind] || h.kind}</b>
+      ${rule ? `<span>${esc(rule.value)}${rule.note ? ` <em>(${esc(rule.note)})</em>` : ''}</span>` : ''}
+      <span>판정: ${esc(h.msg || '')}</span></li>`;
+  }).join('')}</ul>` : '';
+  const dropped = lastHouses.filter((h) => h.kind === 'normal' && h.pick !== 'normal' && h.msg);
+  const dropHtml = dropped.length ? `<p class="yb-sub">특례로 인정되지 않아 일반 주택으로 계산한 집</p><ul class="yb-used">${dropped.map((h) =>
+    `<li><b>${esc(h.label)}</b><span>${esc(h.msg)}</span></li>`).join('')}</ul>` : '';
+  return `<div class="year-box"><h4>📅 ${r.year}년 귀속 적용 규정 <small>과세기준일 ${r.year}.6.1 현재</small></h4>
+    <div class="notice-wrap"><table class="notice">
+      ${sum.map((x) => `<tr><td class="rowlabel">${esc(x.label)}</td><td>${esc(x.value)}${x.note ? `<div class="yb-note">${esc(x.note)}</div>` : ''}</td></tr>`).join('')}
+    </table></div>${usedHtml}${dropHtml}</div>`;
+}
+let lastHouses = [];   // 방금 계산에 쓴 다른 집 목록 (연도 규정 박스에서 특례 내용을 보여 주려고 보관)
+
 const MISS_HTML = `
   <div class="miss"><b style="color:#1a5276">꼭 확인하세요 · 놓치기 쉬운 6가지</b>
     <details><summary>① 부부 공동명의 — 「1주택 특례」가 더 쌀 수 있습니다</summary>
@@ -404,26 +432,28 @@ const MISS_HTML = `
 
 function render(r, src) {
   fxMap = {};
+  const Y = rulesFor(r.year);
+  const D1 = eokS(Y.deductOneHouse), D9 = eokS(Y.deductGeneral);
   let h = '';
   if (r.mode === 'single') {
     const t = r.main;
-    h += headline('종합부동산세 + 농특세 (연간)', t.total, t.base <= 0
-      ? '공시가격이 기본공제 12억 이하 → 종부세 없음'
-      : `1세대 1주택 · 12억 공제 · 종부세 ${won(t.jongbu)} + 농특세 ${won(t.rural)} · 세액공제 ${pct(t.creditRate)}`);
+    h += headline(`${r.year}년 귀속 종합부동산세 + 농특세 (연간)`, t.total, t.base <= 0
+      ? `공시가격이 기본공제 ${D1} 이하 → 종부세 없음`
+      : `1세대 1주택 · ${D1} 공제 · 종부세 ${won(t.jongbu)} + 농특세 ${won(t.rural)} · 세액공제 ${pct(t.creditRate)}`);
     h += noticeTable(t, 'main', { withCredit: true });
   } else if (r.mode === 'couple') {
     const eachSub = `부부 합계 (본인 ${won(r.me.total)} + 배우자 ${won(r.spouse.total)})`;
     if (!r.eligible) {
-      h += headline('부부 공동명의 + 다른 집 — 각자 계산 (연간)', r.eachTotal, '1주택 특례 불가 → 각자 9억 공제');
+      h += headline(`${r.year}년 귀속 부부 공동명의 + 다른 집 — 각자 계산 (연간)`, r.eachTotal, `1주택 특례 불가 → 각자 ${D9} 공제`);
       h += `<p class="advice">${r.reason === 'split'
         ? '상속주택 등이 <b>부부 양쪽에 나뉘어</b> 있으면 1주택 특례를 받을 수 없습니다. 특례는 납세의무자 한 사람이 그 집들을 모두 가진 경우에만 유지됩니다.'
         : '부부 중 한 분이라도 <b>일반 주택</b>을 더 갖고 있으면 1주택 특례를 받을 수 없습니다. 그 집이 상속주택·이사용 새집·등록임대주택에 해당하면 「집 종류」를 바꿔 다시 계산해 보세요.'}</p>`;
     } else {
       const sp = r.special;
-      h += headline('부부 공동명의 — 유리한 방법 기준 (연간)', Math.min(r.eachTotal, sp.total),
-        r.better === 'special' ? '1주택 특례 신청이 유리' : r.better === 'each' ? '각자 9억 공제가 유리' : '두 방법의 세액이 같음');
-      h += `<div class="cmp">${cmpCard('각자 9억씩 공제', r.eachTotal, eachSub, r.better === 'each')}
-        ${cmpCard('1주택 특례 신청', sp.total, `12억 공제 + 세액공제 ${pct(sp.creditRate)}${r.specialN ? ' (공동명의 집 몫에만)' : ''}`, r.better === 'special')}</div>`;
+      h += headline(`${r.year}년 귀속 부부 공동명의 — 유리한 방법 기준 (연간)`, Math.min(r.eachTotal, sp.total),
+        r.better === 'special' ? '1주택 특례 신청이 유리' : r.better === 'each' ? `각자 ${D9} 공제가 유리` : '두 방법의 세액이 같음');
+      h += `<div class="cmp">${cmpCard(`각자 ${D9}씩 공제`, r.eachTotal, eachSub, r.better === 'each')}
+        ${cmpCard('1주택 특례 신청', sp.total, `${D1} 공제 + 세액공제 ${pct(sp.creditRate)}${r.specialN ? ' (공동명의 집 몫에만)' : ''}`, r.better === 'special')}</div>`;
       if (r.specialN) h += `<p class="advice">특례는 상속주택 등을 가진 <b>${sp.payer === 'spouse' ? '배우자' : '본인'}</b>을(를) 납세의무자로 정해야 유지됩니다. 3번의 나이·보유기간도 그분 기준으로 넣어 주세요.</p>`;
       if (r.better === 'special') h += `<p class="advice">특례를 신청하면 <b>${won(r.diff)}</b> 덜 냅니다. 고지서가 「각자 계산」으로 나왔다면 12월 15일까지 바로잡을 수 있습니다.</p>`;
       else if (r.better === 'each') h += `<p class="advice">각자 내는 쪽이 <b>${won(r.diff)}</b> 유리합니다. 특례를 이미 신청했다면 다시 검토해 보세요.</p>`;
@@ -433,36 +463,37 @@ function render(r, src) {
     if (r.eligible) h += `<p class="tbl-title">1주택 특례 — 납세의무자 한 사람이 합산</p>${noticeTable(r.special.taxpayer, 'tp', { withCredit: true })}`;
   } else if (r.eligible) {
     const win = r.diff > 0;
-    h += headline('종합부동산세 + 농특세 — 1세대 1주택자 방식 (연간)', r.oneHouse.total, summary(r));
+    h += headline(`${r.year}년 귀속 종합부동산세 + 농특세 — 1세대 1주택자 방식 (연간)`, r.oneHouse.total, summary(r));
     h += judgeBox(r);
-    h += `<div class="cmp">${cmpCard(r.judge.needApply ? '1주택자 방식 (신청함)' : '1주택자 방식', r.oneHouse.total, `12억 공제 + 세액공제 ${pct(r.oneHouse.creditRate)} (이 집 몫에만)`, win)}
-      ${cmpCard(r.judge.needApply ? '신청하지 않았다면' : '일반 방식이었다면', r.main.total, '9억 공제 · 세액공제 없음', false)}</div>`;
+    h += `<div class="cmp">${cmpCard(r.judge.needApply ? '1주택자 방식 (신청함)' : '1주택자 방식', r.oneHouse.total, `${D1} 공제 + 세액공제 ${pct(r.oneHouse.creditRate)} (이 집 몫에만)`, win)}
+      ${cmpCard(r.judge.needApply ? '신청하지 않았다면' : '일반 방식이었다면', r.main.total, `${D9} 공제 · 세액공제 없음`, false)}</div>`;
     if (win) h += `<p class="advice">1세대 1주택자 방식으로 <b>${won(r.diff)}</b> 덜 냅니다. 세대원에게 다른 집이 없어야 하며, 합산배제 임대주택만 더 가진 경우에는 이 집에 주민등록이 되어 있고 실제로 살아야 합니다.</p>`;
     h += `<p class="tbl-title">1주택자 방식</p>${noticeTable(r.oneHouse, 'one', { withCredit: true })}`;
     h += `<p class="tbl-title">${r.judge.needApply ? '신청하지 않았을 때' : '일반 방식'}</p>${noticeTable(r.main, 'main', { withCredit: false })}`;
   } else if (r.judge && r.judge.notApplied) {
     // 요건은 갖췄지만 §8⑤ 신청을 하지 않음 → 9억 방식이 실제 세액
-    h += headline('종합부동산세 + 농특세 — 신청하지 않아 일반 방식 (연간)', r.main.total, `${summary(r)} · 9억 공제 · 세액공제 없음`);
+    h += headline(`${r.year}년 귀속 종합부동산세 + 농특세 — 신청하지 않아 일반 방식 (연간)`, r.main.total, `${summary(r)} · ${D9} 공제 · 세액공제 없음`);
     h += judgeBox(r);
-    h += `<div class="cmp">${cmpCard('지금 (미신청)', r.main.total, '9억 공제 · 세액공제 없음', false)}
-      ${cmpCard('신청하면', r.ifApplied.total, `12억 공제 + 세액공제 ${pct(r.ifApplied.creditRate)} (이 집 몫에만)`, r.diff > 0)}</div>`;
+    h += `<div class="cmp">${cmpCard('지금 (미신청)', r.main.total, `${D9} 공제 · 세액공제 없음`, false)}
+      ${cmpCard('신청하면', r.ifApplied.total, `${D1} 공제 + 세액공제 ${pct(r.ifApplied.creditRate)} (이 집 몫에만)`, r.diff > 0)}</div>`;
     if (r.diff > 0) h += `<p class="advice">신청하면 <b>${won(r.diff)}</b> 덜 냅니다. 2번의 「신청했습니다」를 체크하면 신청 기준으로 다시 계산합니다.</p>`;
     h += `<p class="tbl-title">지금 — 일반 방식</p>${noticeTable(r.main, 'main', { withCredit: false })}`;
     h += `<p class="tbl-title">신청했을 때 — 1주택자 방식</p>${noticeTable(r.ifApplied, 'one', { withCredit: true })}`;
   } else {
     const t = r.main;
-    h += headline('종합부동산세 + 농특세 (연간)', t.total, t.base <= 0
-      ? `${summary(r)} · 공시가격 합계가 기본공제 9억 이하 → 종부세 없음`
-      : `${summary(r)} · 9억 공제 · ${r.three ? '3주택 이상 세율' : '2주택 이하 세율'}`);
+    h += headline(`${r.year}년 귀속 종합부동산세 + 농특세 (연간)`, t.total, t.base <= 0
+      ? `${summary(r)} · 공시가격 합계가 기본공제 ${D9} 이하 → 종부세 없음`
+      : `${summary(r)} · ${D9} 공제 · ${r.three ? (r.heavyTwo ? '조정대상지역 2주택 중과세율' : '3주택 이상 세율') : '2주택 이하 세율'}`);
     h += judgeBox(r);
     if (r.total === r.counted) h += '<p class="advice">다른 집 중에 상속주택·이사용 새집·등록임대주택·지방 저가주택이 있다면 「집 종류」를 바꿔 다시 계산해 보세요. 세금이 크게 줄 수 있습니다.</p>';
     h += noticeTable(t, 'main', { withCredit: false });
   }
   if (src === 'local') h += '<p style="font-size:13.5px;color:#7d6608;margin:8px 0 0">※ 이 집은 <b>공시가격 미공시 — 지자체 산정가액 기준</b>으로 계산했습니다. 종부세의 주택 공시가격은 공시된 가액이 없으면 지방자치단체장이 산정한 가액입니다 (국세청 「2026 주택과 세금」 107쪽).</p>';
   if (src === 'est') h += '<p style="font-size:13.5px;color:#7d6608;margin:8px 0 0">※ 이 집의 가액은 <b>재산세 과세표준으로 역산한 추정값</b>입니다. 실제 고지액과 차이가 날 수 있습니다.</p>';
-  h += MISS_HTML;
+  h += yearBox(r);
+  if (r.year === 2026) h += MISS_HTML;
   h += `<div class="lawref"><b>근거 법령</b><br>${r.lawRef.join('<br>')}</div>
-    <div class="disclaimer">※ 2026년 귀속 현행 세법 기준 참고용 계산입니다. 법인, 재산세 감면·과세표준상한, 준공 후 미분양·소형 신축주택 특례는 반영하지 않았고,
+    <div class="disclaimer">※ ${r.year}년 귀속(과세기준일 ${r.year}.6.1) 당시 세법 기준 참고용 계산입니다.${r.year < 2026 ? ' 과거 연도의 재산세는 그 해 공정시장가액비율로 추정한 값이므로, 실제 고지된 재산세 본세를 4번에 넣으면 더 정확합니다. 주소의 인구감소지역·행정구역은 현재 기준으로 보여 줍니다.' : ''} 법인, 재산세 감면·과세표준상한, 준공 후 미분양·소형 신축주택 특례는 반영하지 않았고,
       합산배제·특례주택은 고른 대로 요건을 갖춘 것으로 보고 계산하므로 실제 고지서와 다를 수 있습니다. 2027년 이후 개편안은 「2026 개편안 비교」 탭에서 확인하세요.</div>`;
   $('result').innerHTML = h;
   $('empty').style.display = 'none';
@@ -477,10 +508,12 @@ function calculate() {
   // 1번에서 재산세 본세로 환산했고 집이 이 집 한 채뿐(단독명의)이면, 그 금액이 곧 실제 재산세다
   let assessed = m === 'couple' ? 0 : moneyVal($('inPropTax'));
   if (!assessed && m === 'single' && priceMode() === 'convert' && $('inConvKind').value === 'tax') assessed = moneyVal($('inConvAmt'));
+  lastHouses = m === 'single' ? [] : readHouses();
   render(calcJongbu({
-    mode: m, price,
+    mode: m, price, year: year(),
+    adjTwo: $('inAdjTwo').checked,
     share: m === 'single' ? 1 : share,
-    houses: m === 'single' ? [] : readHouses(),
+    houses: lastHouses,
     age: Number($('inAge').value) || 0,
     holdYears: Number($('inHold').value) || 0,
     assessedPropertyTax: assessed,
@@ -506,6 +539,19 @@ for (const id of ['inConvKind', 'inConvAmt', 'inConvRatio']) {
 }
 document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', () => { syncMode(); syncApplyBox(); }));
 $('addHouse').addEventListener('click', addHouse);
+$('inYear').innerHTML = JONGBU_YEARS.slice().reverse().map((y) => `<option value="${y}">${y}년 귀속 (${y}.6.1 기준)</option>`).join('');
+function syncYear() {
+  const Y = rulesFor(year());
+  $('adjTwoBox').hidden = !Y.heavyTwo || mode() === 'single';
+  $('yearNote').innerHTML = `기본공제 일반 ${eokS(Y.deductGeneral)}·1주택 ${eokS(Y.deductOneHouse)} · 공정시장가액비율 ${Math.round(Y.fairRatio * 100)}% · `
+    + `일시적 2주택 ${Y.temp ? `${Y.temp.years}년` : '없음'} · 상속주택 특례 ${Y.inherit === 'full' ? '있음' : '없음'} · `
+    + `지방 저가주택 ${Y.rural ? eokS(Y.rural.price) : '없음'} · 인구감소지역 주택(조특법) ${Y.depop ? '있음' : '없음'}`;
+  document.querySelectorAll('#houses .row-mini').forEach((d, i) => verdict(d, i));
+  $('result').style.display = 'none'; $('empty').style.display = 'block';
+}
+$('inYear').addEventListener('change', syncYear);
+document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', syncYear));
 $('calcBtn').addEventListener('click', calculate);
 syncMode();
 syncPriceMode();
+syncYear();

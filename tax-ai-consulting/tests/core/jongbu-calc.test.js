@@ -285,3 +285,119 @@ describe('인구감소지역 주택 — 조세특례제한법 §71의2 · 시행
     expect(no.counted).toBe(2);
   });
 });
+
+// ── 귀속연도별 규정 (2021~2026) ──
+import { rulesFor, yearSummary, JONGBU_YEARS, personTax as pTax } from '../../src/core/jongbu-calc.js';
+
+describe('귀속연도별 규정표', () => {
+  it('2021~2026년 6개 연도', () => {
+    expect(JONGBU_YEARS).toEqual([2021, 2022, 2023, 2024, 2025, 2026]);
+  });
+  it('기본공제: 2021·2022 일반 6억·1주택 11억 → 2023~ 9억·12억', () => {
+    for (const y of [2021, 2022]) expect([rulesFor(y).deductGeneral, rulesFor(y).deductOneHouse]).toEqual([6 * E, 11 * E]);
+    for (const y of [2023, 2024, 2025, 2026]) expect([rulesFor(y).deductGeneral, rulesFor(y).deductOneHouse]).toEqual([9 * E, 12 * E]);
+  });
+  it('공정시장가액비율: 2021 95% → 2022~ 60%', () => {
+    expect(rulesFor(2021).fairRatio).toBe(0.95);
+    for (const y of [2022, 2023, 2024, 2025, 2026]) expect(rulesFor(y).fairRatio).toBe(0.6);
+  });
+  it('세율: 2021·2022 일반 0.6~3.0%·중과 1.2~6.0% → 2023~ 0.5~2.7%·0.5~5.0%', () => {
+    const ends = (b) => [b[0][1], b[b.length - 1][1]];
+    expect(ends(rulesFor(2022).brackets2)).toEqual([0.006, 0.03]);
+    expect(ends(rulesFor(2022).brackets3)).toEqual([0.012, 0.06]);
+    expect(ends(rulesFor(2023).brackets2)).toEqual([0.005, 0.027]);
+    expect(ends(rulesFor(2023).brackets3)).toEqual([0.005, 0.05]);
+  });
+  it('특례 도입 시기: 일시적 2주택·지방 저가주택 2022~, 인구감소지역 주택 2025~', () => {
+    expect(rulesFor(2021).temp).toBeNull();
+    expect(rulesFor(2022).temp.years).toBe(2);
+    expect(rulesFor(2023).temp.years).toBe(3);
+    expect(rulesFor(2021).rural).toBeNull();
+    expect([2022, 2023, 2024].map((y) => rulesFor(y).rural.price)).toEqual([3 * E, 3 * E, 3 * E]);
+    expect([2025, 2026].map((y) => rulesFor(y).rural.price)).toEqual([4 * E, 4 * E]);
+    expect([2021, 2022, 2023, 2024].every((y) => rulesFor(y).depop === null)).toBe(true);
+    expect(rulesFor(2025).depop.outside).toBe(4 * E);
+    expect(rulesFor(2026).depop.outside).toBe(9 * E);
+  });
+  it('yearSummary: 연도마다 10개 항목', () => {
+    for (const y of JONGBU_YEARS) expect(yearSummary(y)).toHaveLength(10);
+    expect(yearSummary(2021).find((x) => x.label.startsWith('지방 저가주택')).value).toBe('없음');
+    expect(yearSummary(2022).find((x) => x.label.startsWith('지방 저가주택')).value).toContain('3억');
+  });
+});
+
+describe('연도별 세액 계산', () => {
+  it('2021년 1세대 1주택 공시 15억: (15억 − 11억) × 95% = 3.8억 → 0.6%·0.8% 누진', () => {
+    const r = calcJongbu({ mode: 'single', price: 15 * E, year: 2021 }).main;
+    expect(r.deduct).toBe(11 * E);
+    expect(r.base).toBe(380_000_000);
+    expect(r.gross).toBe(3 * E * 0.006 + 0.8 * E * 0.008);     // 180만 + 64만 = 244만
+  });
+  it('2022년 같은 집: 공정시장가액비율 60% → 과세표준 2.4억', () => {
+    const r = calcJongbu({ mode: 'single', price: 15 * E, year: 2022 }).main;
+    expect(r.base).toBe(240_000_000);
+    expect(r.gross).toBe(2.4 * E * 0.006);
+  });
+  it('2023년 같은 집: 12억 공제 → 과세표준 1.8억, 0.5%', () => {
+    const r = calcJongbu({ mode: 'single', price: 15 * E, year: 2023 }).main;
+    expect(r.base).toBe(180_000_000);
+    expect(r.gross).toBe(1.8 * E * 0.005);
+  });
+  it('연도를 주지 않으면 2026년과 같다', () => {
+    expect(calcJongbu({ mode: 'single', price: 20 * E }).main.total).toBe(calcJongbu({ mode: 'single', price: 20 * E, year: 2026 }).main.total);
+  });
+  it('2022년 조정대상지역 2주택: 중과세율표(1.2~6.0%)·세부담상한 300%, 2023년부터는 일반세율', () => {
+    const inp = { mode: 'multi', price: 10 * E, houses: [{ price: 8 * E, kind: 'normal' }], adjTwo: true };
+    const y22 = calcJongbu({ ...inp, year: 2022 });
+    expect(y22.three).toBe(true);
+    expect(y22.main.base).toBe(12 * E * 0.6);                    // (18억 − 6억) × 60% = 7.2억
+    expect(y22.main.gross).toBe(3 * E * 0.012 + 3 * E * 0.016 + 1.2 * E * 0.022);
+    expect(y22.main.capRate).toBe(3.0);
+    expect(calcJongbu({ ...inp, year: 2022, adjTwo: false }).three).toBe(false);
+    expect(calcJongbu({ ...inp, year: 2023 }).three).toBe(false);
+  });
+  it('세부담상한: 2022년 일반 150%', () => {
+    expect(pTax({ items: [{ full: 20 * E }], deduct: 6 * E, year: 2022, prevYearTotal: 1 }).capRate).toBe(1.5);
+  });
+});
+
+describe('연도별 집 종류 판정', () => {
+  const c = (o, y) => classifyJongbuHouse({ price: 3 * E, sido: '강원', name: '원주시', ...o }, y);
+  it('일시적 2주택: 2021년 없음 → 2022년부터', () => {
+    expect(c({ pick: 'temp' }, 2021).kind).toBe('normal');
+    expect(c({ pick: 'temp' }, 2022).kind).toBe('temp');
+    expect(c({ pick: 'temp' }, 2022).msg).toContain('2년');
+    expect(c({ pick: 'temp' }, 2023).msg).toContain('3년');
+  });
+  it('상속주택: 2021년은 세율 주택 수만 제외(지분 20%·3억 이하), 2022년부터 1세대 1주택자 판정 제외', () => {
+    expect(c({ pick: 'inherit', within5: true }, 2021).kind).toBe('normal');
+    expect(c({ pick: 'inherit', price: 10 * E, share: 0.2 }, 2021).kind).toBe('inheritRate');
+    expect(c({ pick: 'inherit', within5: true }, 2022).kind).toBe('inherit');
+    const r = calcJongbu({ mode: 'multi', price: 15 * E, year: 2021, houses: [{ price: 10 * E, share: 0.2, kind: 'inheritRate' }, { price: 5 * E, kind: 'normal' }] });
+    expect(r.counted).toBe(2);              // 상속주택은 세율 주택 수에서 빠짐
+    expect(r.judge.structureOk).toBe(false); // 1세대 1주택자는 아님
+  });
+  it('지방 저가주택: 2021 없음 / 2022~2024 3억 / 2025~ 4억', () => {
+    expect(c({ pick: 'local' }, 2021).kind).toBe('normal');
+    expect(c({ pick: 'local' }, 2022).kind).toBe('rural');
+    expect(c({ pick: 'local', price: 3.5 * E }, 2024).kind).toBe('normal');
+    expect(c({ pick: 'local', price: 3.5 * E }, 2025).kind).toBe('rural');
+  });
+  it('지방 저가주택 수도권: 2022 없음 → 2023 강화·옹진·연천 → 2025 가평 추가', () => {
+    const cap = (name, y) => c({ pick: 'local', sido: name === '강화군' ? '인천' : '경기', name }, y).kind;
+    expect(cap('연천군', 2022)).toBe('normal');
+    expect(cap('연천군', 2023)).toBe('rural');
+    expect(cap('강화군', 2023)).toBe('rural');
+    expect(cap('가평군', 2024)).toBe('normal');
+    expect(cap('가평군', 2025)).toBe('rural');
+  });
+  it('인구감소지역 주택(조특법): 2024년까지 없음 / 2025년 4억 / 2026년 수도권 밖 9억·관심지역', () => {
+    const d = (o, y) => c({ pick: 'depop', sido: '강원', name: '평창군', acquireDate: '2024-06-01', ...o }, y).kind;
+    expect(d({}, 2024)).toBe('normal');
+    expect(d({}, 2025)).toBe('depop');
+    expect(d({ price: 8 * E }, 2025)).toBe('normal');
+    expect(d({ price: 8 * E }, 2026)).toBe('depop');
+    expect(d({ name: '강릉시', acquireDate: '2026-03-01' }, 2026)).toBe('depop');
+    expect(d({ name: '강릉시', acquireDate: '2025-03-01' }, 2025)).toBe('normal');
+  });
+});

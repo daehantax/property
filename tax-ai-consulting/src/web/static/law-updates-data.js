@@ -56,6 +56,20 @@ export const OFFICIAL_SOURCES = [
 
 export const LAW_UPDATES = [
   {
+    date: '2026-12-04',
+    category: '엔진점검',
+    title: '종부세 계산기 — 귀속연도별(2021~2026년) 규정으로 계산, 결과에 그 해 적용 규정 표시',
+    summary: '종부세 통합 계산기에서 귀속연도를 고르면 그 해 과세기준일(6.1) 규정으로 계산한다. 기본공제(2021·2022년 일반 6억·1주택 11억 → 2023년~ 9억·12억), 공정시장가액비율(2021년 95% → 2022년~ 60%), 세율(2021·2022년 0.6~3.0%·중과 1.2~6.0%, 조정대상지역 2주택 중과 → 2023년~ 0.5~2.7%·3주택 이상 0.5~5.0%), 세부담상한(중과 300% → 2023년~ 150% 일원화)을 연도별로 적용한다. 1세대 1주택자 특례도 도입 시기대로 판정한다 — 일시적 2주택(2022년 2년 → 2023년~ 3년), 상속주택(2021년은 세율 주택 수만 제외, 2022년~ 1주택 판정 제외), 지방 저가주택(2022년 3억 → 2025년~ 4억, 수도권 인정 지역 2023년 강화·옹진·연천 → 2025년 가평 추가), 인구감소지역 주택(조특법, 2025년 4억 → 2026년 수도권 밖 9억·관심지역). 결과 화면에 「○○○○년 귀속 적용 규정」과 적용한 특례의 당시 요건을 함께 보여 준다.',
+    affects: ['종부세', '보유세'],
+    engineStatus: '반영완료',
+    engineNote: 'jongbu-calc.js JONGBU_YEAR_RULES·rulesFor()·yearSummary(), calcJongbu(year, adjTwo), classifyJongbuHouse(h, year). 2026년 결과는 종전과 같음(테스트로 고정). 과거 연도 규정 중 ① 2022년 일시적 2주택 2년 ② 2021년 상속주택 지분 20%·3억 요건 ③ 조특법 인구감소지역 주택의 종부세 첫 적용연도(2025)와 당시 한도 4억은 법령 연혁 원문으로 재확인 필요. 과거 연도의 재산세는 그 해 공정시장가액비율로 추정(재산세 세부담상한 미반영) — 실제 고지액 입력 권장',
+    sources: [
+      { label: '국가법령정보센터 — 종합부동산세법 연혁', url: 'https://law.go.kr/LSW/lsRvsRsnListP.do?lsId=009873&chrClsCd=010102' },
+      { label: '정책브리핑 — 일시적 2주택·지방 저가주택 보유자 종부세 부담 완화 (2022.9)', url: 'https://www.korea.kr/briefing/policyBriefingView.do?newsId=148905481' },
+      { label: '경향신문 — 2022 종부세 납부 Q&A, 특례요건', url: 'https://www.khan.co.kr/article/202211212114005' },
+    ],
+  },
+  {
     date: '2026-07-01',
     category: '규제지역',
     title: '인천 행정체제 개편 시행 — 제물포구·영종구·검단구 신설, 서구 → 서해구 (2군 8구 → 2군 9구)',
@@ -324,7 +338,7 @@ export const LAW_UPDATES = [
  *   note    비고 (전제·한계)
  * 엔진 값과 이 표가 어긋나지 않도록 tests/web/law-audit.test.js 가 핵심 숫자를 엔진과 대조한다.
  */
-export const ENGINE_AUDIT_DATE = '2026-11-27';
+export const ENGINE_AUDIT_DATE = '2026-12-04';
 export const ENGINE_AUDIT = [
   { rule: '기본세율', law: '소득세법 §55①·§104①1', engine: '8단계 6%~45% (1,400만·5,000만·8,800만·1.5억·3억·5억·10억 구간)', where: 'transfer-tax.js baseBracket()', status: '현행일치', note: '2023.1.1 이후 양도분 세율표' },
   { rule: '양도차익 = 양도가액 − 취득가액 − 필요경비', law: '소득세법 §95①·§97, 시행령 §163', engine: '취득가액 + 취득세·법무사 수수료·취득 중개수수료 + 자본적 지출 + 양도 중개수수료·기타 양도비', where: 'transfer-tax.js calcSaleIncomeTaxDetailed()', status: '현행일치', note: '국세청 「2026 주택과 세금」 198~202쪽. 수익적 지출·대출이자는 불가, 감면받은 취득세는 제외' },
