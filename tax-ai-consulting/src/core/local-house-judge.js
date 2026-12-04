@@ -64,7 +64,8 @@ export const JONGBU_INHERIT_PRICE_LOCAL = 300_000_000;  // 비수도권 3억
 export const SECOND_HOME_START = '2024-01-04';      // 조특법 §71의2 취득기간
 export const SECOND_HOME_END = '2026-12-31';
 export const SECOND_HOME_PRICE = 400_000_000;       // 수도권(접경지역) 인구감소지역 4억
-export const SECOND_HOME_PRICE_DEPOP = 900_000_000; // 수도권 밖 인구감소지역 9억 — 2024.1.4 이후 취득분 전체 (종부세 계산기와 같은 기준)
+export const SECOND_HOME_PRICE_DEPOP = 900_000_000; // 수도권 밖 인구감소지역 9억 — 2025.8.14 이후 취득분 (조특령 2025.11.28 개정 부칙 §3)
+export const SECOND_HOME_9E_FROM = '2025-08-14';
 export const SECOND_HOME_PRICE_INTEREST = 400_000_000; // 수도권 밖 인구감소관심지역 4억 (2026.1.1 이후 취득분)
 export const INTEREST_AREA_START = '2026-01-01';     // 관심지역 적용 시작 (2026.1.1 이후 취득분)
 export const SECOND_HOME_9E_START = INTEREST_AREA_START;   // (옛 이름 — 9억 기준은 이제 취득일로 나누지 않는다)
@@ -164,8 +165,10 @@ export function secondHomePriceLimit(acquireDate, depop, metroArea = false) {
     if (metroArea || !onOrAfter(acquireDate, INTEREST_AREA_START)) return null;
     return SECOND_HOME_PRICE_INTEREST;
   }
-  // 1호 인구감소지역: 취득기간(2024.1.4~2026.12.31) 전체에 수도권 밖 9억 · 수도권 4억
-  return metroArea ? SECOND_HOME_PRICE : SECOND_HOME_PRICE_DEPOP;
+  // 1호 인구감소지역: 수도권 4억. 수도권 밖은 2025.8.14 이후 취득분 9억, 그 전 취득분 4억
+  // (조특령 §68의2 — 2025.2.28 신설 4억 → 2025.11.28 개정 9억, 부칙 §3 「2025.8.14 이후 취득하는 경우부터」)
+  if (metroArea) return SECOND_HOME_PRICE;
+  return onOrAfter(acquireDate, SECOND_HOME_9E_FROM) ? SECOND_HOME_PRICE_DEPOP : SECOND_HOME_PRICE;
 }
 
 /**
@@ -195,7 +198,7 @@ function specialHouseChecks(metro, local) {
   const shPriceOk = shLimit != null && (local.acquirePrice ?? 0) <= shLimit;
   sh.push({
     key: 'price', label: `취득 당시 기준시가 ${shLimit ? eok(shLimit) : '기준'} 이하`, ok: shPriceOk,
-    detail: shLimit ? `${won(local.acquirePrice ?? 0)} (수도권 밖 인구감소지역 9억 · 수도권 인구감소지역 4억 · 수도권 밖 관심지역 4억)` : '가액 기준 산정 불가',
+    detail: shLimit ? `${won(local.acquirePrice ?? 0)} (수도권 밖 인구감소지역: 2025.8.14 이후 취득 9억·그 전 취득 4억 / 수도권 인구감소지역 4억 / 수도권 밖 관심지역 4억)` : '가액 기준 산정 불가',
   });
   sh.push({ key: 'sgg', label: '기존 수도권 주택과 같은 시·군·구 아닐 것', ok: !local.sameSgg, detail: local.sameSgg ? '같은 시·군·구 → 제외' : '다른 시·군·구' });
   sh.push(orderRow('1주택 보유 중 취득 (수도권 주택 → 지방주택 순)'));
