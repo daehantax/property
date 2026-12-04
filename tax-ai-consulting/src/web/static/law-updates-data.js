@@ -56,6 +56,20 @@ export const OFFICIAL_SOURCES = [
 
 export const LAW_UPDATES = [
   {
+    date: '2026-12-05',
+    category: '엔진점검',
+    title: '종부세 연도별 규정을 법령 원문·부칙으로 대조 — 인구감소지역 주택 9억은 2025.8.14 이후 취득분부터',
+    summary: '국가법령정보센터의 과거 시행본 원문과 부칙으로 종부세 계산기의 2021~2026년 규정표를 대조했다. 2021년 세율(0.6~3.0%·중과 1.2~6.0%)·공제(6억+5억)·세부담상한(150%·300%), 공정시장가액비율(2021년 95%, 2022.8.2부터 60%), 일시적 2주택(2022.9.23 신설 2년 → 2023.2.28 3년), 상속주택(2021년 공동소유 지분 20%·3억, 2022.8.2부터 5년·40%·6억/3억), 지방 저가주택(3억 → 2025.2.28 4억)은 원문과 일치했다. 조특법 §71의2 인구감소지역 주택은 두 가지를 고쳤다 — ① 수도권 밖 9억은 2025.11.28 시행령 개정 부칙에 따라 2025.8.14 이후 취득분부터이고 그 전 취득분은 4억, ② 법 부칙이 「2025.1.1 이후 결정·경정분부터」여서 2024년 귀속도 경정청구로 적용받을 수 있다.',
+    affects: ['종부세', '양도세', '보유세', '판정기'],
+    engineStatus: '반영완료',
+    engineNote: 'jongbu-calc.js JONGBU_YEAR_RULES(2024 depop.byCorrection, 2026 depop.nineFrom 2025-08-14·outsideOld 4억), local-house-judge.js SECOND_HOME_9E_FROM. 대조 기록은 docs/종부세-연도별-규정-원문대조.md. 관심지역 적용 시작(2026.1.1 이후 취득)은 조특령 부칙에서 적용례를 찾지 못해 종부세령 문언 기준',
+    sources: [
+      { label: '국가법령정보센터 — 종합부동산세법 연혁', url: 'https://www.law.go.kr/LSW/lsRvsRsnListP.do?lsId=009873&chrClsCd=010102' },
+      { label: '국가법령정보센터 — 종합부동산세법 시행령', url: 'https://www.law.go.kr/법령/종합부동산세법시행령' },
+      { label: '국가법령정보센터 — 조세특례제한법 시행령 §68의2', url: 'https://www.law.go.kr/법령/조세특례제한법시행령' },
+    ],
+  },
+  {
     date: '2026-12-04',
     category: '엔진점검',
     title: '종부세 계산기 — 귀속연도별(2021~2026년) 규정으로 계산, 결과에 그 해 적용 규정 표시',
@@ -338,7 +352,7 @@ export const LAW_UPDATES = [
  *   note    비고 (전제·한계)
  * 엔진 값과 이 표가 어긋나지 않도록 tests/web/law-audit.test.js 가 핵심 숫자를 엔진과 대조한다.
  */
-export const ENGINE_AUDIT_DATE = '2026-12-04';
+export const ENGINE_AUDIT_DATE = '2026-12-05';
 export const ENGINE_AUDIT = [
   { rule: '기본세율', law: '소득세법 §55①·§104①1', engine: '8단계 6%~45% (1,400만·5,000만·8,800만·1.5억·3억·5억·10억 구간)', where: 'transfer-tax.js baseBracket()', status: '현행일치', note: '2023.1.1 이후 양도분 세율표' },
   { rule: '양도차익 = 양도가액 − 취득가액 − 필요경비', law: '소득세법 §95①·§97, 시행령 §163', engine: '취득가액 + 취득세·법무사 수수료·취득 중개수수료 + 자본적 지출 + 양도 중개수수료·기타 양도비', where: 'transfer-tax.js calcSaleIncomeTaxDetailed()', status: '현행일치', note: '국세청 「2026 주택과 세금」 198~202쪽. 수익적 지출·대출이자는 불가, 감면받은 취득세는 제외' },

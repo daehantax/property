@@ -164,10 +164,11 @@ describe('양도세 — 조특법 §71의2 세컨드홈 · §98의9 준공 후 �
     expect(r.verdict).toBe('exempt');
   });
 
-  it('2025년 취득분도 수도권 밖 인구감소지역이면 9억 기준 → 8억 충족 (2024.1.4 이후 취득분 전체)', () => {
-    const r = sh({ acquireDate: '2025-06-01' });
-    expect(chk(path(r, 'secondHome'), 'price').ok).toBe(true);
-    expect(chk(path(sh({ acquireDate: '2025-06-01', acquirePrice: 950_000_000 }), 'secondHome'), 'price').ok).toBe(false);
+  it('9억은 2025.8.14 이후 취득분부터 — 그 전 취득분은 4억 (조특령 2025.11.28 개정 부칙 §3)', () => {
+    expect(chk(path(sh({ acquireDate: '2025-06-01' }), 'secondHome'), 'price').ok).toBe(false);   // 8억 > 4억
+    expect(chk(path(sh({ acquireDate: '2025-08-13' }), 'secondHome'), 'price').ok).toBe(false);
+    expect(chk(path(sh({ acquireDate: '2025-08-14' }), 'secondHome'), 'price').ok).toBe(true);    // 8억 ≤ 9억
+    expect(chk(path(sh({ acquireDate: '2025-06-01', acquirePrice: 350_000_000 }), 'secondHome'), 'price').ok).toBe(true);
     expect(chk(path(sh({ acquireDate: '2023-12-31' }), 'secondHome'), 'period').ok).toBe(false);
   });
 
@@ -186,8 +187,8 @@ describe('양도세 — 조특법 §71의2 세컨드홈 · §98의9 준공 후 �
   });
 
   it('secondHomePriceLimit: 취득일·지역별 가액 기준', () => {
-    expect(secondHomePriceLimit('2025-06-01', 'depop')).toBe(900_000_000);      // 2024.1.4 이후 취득분 전체 9억
-    expect(secondHomePriceLimit('2024-01-04', 'depop')).toBe(900_000_000);
+    expect(secondHomePriceLimit('2025-06-01', 'depop')).toBe(400_000_000);      // 2025.8.13 이전 취득분 4억
+    expect(secondHomePriceLimit('2025-08-14', 'depop')).toBe(900_000_000);      // 2025.8.14 이후 취득분 9억
     expect(secondHomePriceLimit('2026-01-01', 'depop')).toBe(900_000_000);
     expect(secondHomePriceLimit('2026-01-01', 'interest')).toBe(400_000_000);
     expect(secondHomePriceLimit('2025-06-01', 'interest')).toBeNull();

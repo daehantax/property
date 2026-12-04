@@ -61,7 +61,9 @@ const CAPITAL_4 = [...CAPITAL_3, ['경기', '가평군']];
  *   temp      일시적 2주택 특례: null(없음) | { years } 신규주택 취득 후 기간
  *   inherit   상속주택: 'rateOnly'(2021 — 세율 주택 수만 제외, 지분 20%·3억 이하) | 'full'(2022~ — 1주택 판정에서도 제외)
  *   rural     지방 저가주택: null | { price, capital:[수도권 인정 지역] }
- *   depop     조특법 §71의2 인구감소지역 주택: null | { outside 수도권 밖 한도, capital 수도권 한도, interest 관심지역 인정 }
+ *   depop     조특법 §71의2 인구감소지역 주택: null | { outside 수도권 밖 한도, capital 수도권 한도, interest 관심지역 인정,
+ *               nineFrom·outsideOld 9억이 적용되는 취득일과 그 전 취득분 한도, byCorrection 경정으로만 적용 }
+ *   ※ 각 값의 근거 조문·부칙은 docs/종부세-연도별-규정-원문대조.md (국가법령정보센터 원문 대조, 2026.12)
  */
 export const JONGBU_YEAR_RULES = {
   2021: { deductGeneral: 6 * EOK, deductOneHouse: 11 * EOK, fairRatio: 0.95, brackets2: OLD_BRACKETS2, brackets3: OLD_BRACKETS3,
@@ -71,14 +73,18 @@ export const JONGBU_YEAR_RULES = {
     rural: { price: 3 * EOK, capital: [] }, depop: null },
   2023: { deductGeneral: 9 * EOK, deductOneHouse: 12 * EOK, fairRatio: 0.60, heavyTwo: false, capRate: 1.5, capRateHeavy: 1.5,
     propOne: 'tier', temp: { years: 3 }, inherit: 'full', rural: { price: 3 * EOK, capital: CAPITAL_3 }, depop: null },
+  // 조특법 §71의2는 2024.12.31 신설 — 부칙 §8 「이 법 시행(2025.1.1) 이후 결정하거나 경정하는 경우부터 적용」.
+  // 2024년 귀속 정기 고지(2024.11)에는 반영되지 않았고, 2025.1.1 이후 경정(경정청구)으로 적용받는 구조다.
   2024: { deductGeneral: 9 * EOK, deductOneHouse: 12 * EOK, fairRatio: 0.60, heavyTwo: false, capRate: 1.5, capRateHeavy: 1.5,
-    propOne: 'tier', temp: { years: 3 }, inherit: 'full', rural: { price: 3 * EOK, capital: CAPITAL_3 }, depop: null },
+    propOne: 'tier', temp: { years: 3 }, inherit: 'full', rural: { price: 3 * EOK, capital: CAPITAL_3 },
+    depop: { outside: 4 * EOK, capital: 4 * EOK, interest: false, byCorrection: true } },
   2025: { deductGeneral: 9 * EOK, deductOneHouse: 12 * EOK, fairRatio: 0.60, heavyTwo: false, capRate: 1.5, capRateHeavy: 1.5,
     propOne: 'tier', temp: { years: 3 }, inherit: 'full', rural: { price: 4 * EOK, capital: CAPITAL_4 },
     depop: { outside: 4 * EOK, capital: 4 * EOK, interest: false } },
   2026: { deductGeneral: 9 * EOK, deductOneHouse: 12 * EOK, fairRatio: 0.60, heavyTwo: false, capRate: 1.5, capRateHeavy: 1.5,
     propOne: 'tier', temp: { years: 3 }, inherit: 'full', rural: { price: 4 * EOK, capital: CAPITAL_4 },
-    depop: { outside: 9 * EOK, capital: 4 * EOK, interest: true } },
+    // 수도권 밖 9억은 2025.8.14 이후 취득분부터 (조특령 2025.11.28 개정 부칙 §3). 그 전 취득분은 4억
+    depop: { outside: 9 * EOK, outsideOld: 4 * EOK, nineFrom: '2025-08-14', capital: 4 * EOK, interest: true } },
 };
 export const JONGBU_YEARS = Object.keys(JONGBU_YEAR_RULES).map(Number);
 
@@ -110,13 +116,20 @@ export function yearSummary(year) {
     { label: '세액공제 (1세대 1주택자)', value: '고령 20·30·40% + 장기보유 20·40·50%, 합계 한도 80%', note: '2021년부터 고령자 공제율 10%p 인상·한도 80%' },
     { label: '부부 공동명의 1주택 특례', value: '있음 (9.16~9.30 신청)', note: '2021년 귀속부터 도입 (종부세법 §10의2)' },
     { label: '일시적 2주택 (§8④ 2호)', value: R.temp ? `있음 — 신규주택 취득 후 ${R.temp.years}년 이내` : '없음',
-      note: R.temp ? (R.temp.years === 2 ? '2022.9.15 신설, 2022년은 2년 (2023년부터 3년)' : '2023.2.28 시행령 개정으로 2년 → 3년') : '2022.9.15 신설 — 2021년에는 제도 없음' },
-    { label: '상속주택 (§8④ 3호)', value: R.inherit === 'full' ? '1세대 1주택자 판정·세율 주택 수에서 제외 — 5년 이내, 또는 지분 40% 이하, 또는 지분 공시가격 수도권 6억·그 밖 3억 이하' : '세율 적용 주택 수에서만 제외 — 지분 20% 이하이면서 지분 공시가격 3억 이하',
+      note: R.temp ? (R.temp.years === 2 ? '2022.9.23 시행령 신설 당시 2년. 2023.2.28 개정으로 3년 — 2022년에 신청한 사람에게도 3년 적용(부칙 §3)' : '2023.2.28 시행령 개정으로 2년 → 3년') : '2022.9.15 신설 — 2021년에는 제도 없음' },
+    { label: '상속주택 (§8④ 3호)', value: R.inherit === 'full' ? '1세대 1주택자 판정·세율 주택 수에서 제외 — 5년 이내, 또는 지분 40% 이하, 또는 지분 공시가격 수도권 6억·그 밖 3억 이하' : '세율 적용 주택 수에서만 제외 — 상속으로 공동 소유한 주택이 지분 20% 이하이면서 지분 공시가격 3억 이하',
       note: R.inherit === 'full' ? '2022.9.15 신설' : '2021년에는 1세대 1주택자 판정 특례 없음 (상속주택이 있으면 1주택자 아님)' },
     { label: '지방 저가주택 (§8④ 4호)', value: R.rural ? `있음 — 공시가격 ${eokShort(R.rural.price)} 이하${R.rural.capital.length ? ` · 수도권은 ${R.rural.capital.map(([, n]) => n).join('·')}` : ' · 수도권 제외'}` : '없음',
       note: R.rural ? (R.rural.price === 3 * EOK ? '2022.9.23 신설 당시 3억 (2025.2.28부터 4억)' : '2025.2.28 개정으로 3억 → 4억, 2025.3.21 가평군 추가') : '2022.9.23 신설 — 2021년에는 제도 없음' },
-    { label: '인구감소지역 주택 (조특법 §71의2)', value: R.depop ? `있음 — 수도권 밖 ${eokShort(R.depop.outside)}·수도권 ${eokShort(R.depop.capital)}${R.depop.interest ? ' · 수도권 밖 관심지역 4억' : ''}` : '없음',
-      note: R.depop ? (R.depop.interest ? '2026.2.27 시행령 개정 — 수도권 밖 9억 상향·관심지역 추가' : '2024.12.31 신설(2024.1.4 이후 취득분) — 2025년 귀속부터 적용, 당시 한도 4억') : '2024.12.31 신설 — 2025년 귀속부터 적용' },
+    { label: '인구감소지역 주택 (조특법 §71의2)', value: R.depop
+      ? (R.depop.nineFrom
+        ? `있음 — 수도권 밖 ${eokShort(R.depop.outside)}(2025.8.14 이후 취득분, 그 전 취득분 ${eokShort(R.depop.outsideOld)})·수도권 ${eokShort(R.depop.capital)} · 수도권 밖 관심지역 4억(2026.1.1 이후 취득분)`
+        : `있음 — 기준시가 ${eokShort(R.depop.outside)} 이하${R.depop.byCorrection ? ' (경정으로 적용)' : ''}`)
+      : '없음',
+      note: !R.depop ? '2024.12.31 신설 — 2023년까지는 제도 없음'
+        : R.depop.byCorrection ? '2024.12.31 신설, 부칙 「2025.1.1 이후 결정·경정분부터」 — 2024년 귀속은 정기 고지에 반영되지 않아 경정청구로 적용'
+          : R.depop.nineFrom ? '조특령 2025.11.28 개정(9억, 2025.8.14 이후 취득분) · 2026.2.27 개정(관심지역 추가)'
+            : '조특령 §68의2 2025.2.28 신설 당시 4억 (2024.1.4 이후 취득분)' },
   ];
 }
 
@@ -468,7 +481,7 @@ export function classifyJongbuHouse(h, year) {
   }
   if (h.pick === 'inherit' && Y.inherit === 'rateOnly') {
     // 2021년: 1세대 1주택자 판정 특례 없음. 지분 20% 이하 + 지분 공시가격 3억 이하이면 세율 적용 주택 수에서만 제외
-    if (share <= 0.2 && mine <= 3 * EOK) return { kind: 'inheritRate', ok: true, msg: `${Y.year}년 — 상속주택 지분 20% 이하·지분 공시가격 3억 이하라 세율 적용 주택 수에서는 빠지지만, 1세대 1주택자 판정에서는 주택으로 셉니다(특례는 2022.9.15 신설).` };
+    if (share <= 0.2 && mine <= 3 * EOK) return { kind: 'inheritRate', ok: true, msg: `${Y.year}년 — 상속으로 공동 소유한 주택이 지분 20% 이하·지분 공시가격 3억 이하라 세율 적용 주택 수에서는 빠지지만, 1세대 1주택자 판정에서는 주택으로 셉니다(특례는 2022.9.15 신설).` };
     return { kind: 'normal', ok: false, msg: `${Y.year}년에는 상속주택 1세대 1주택자 특례가 없었습니다 (2022.9.15 신설). 지분 20% 이하·지분 공시가격 3억 이하가 아니어서 세율 주택 수에도 포함됩니다. 일반 주택으로 계산합니다.` };
   }
   if (h.pick === 'inherit') {
@@ -517,7 +530,7 @@ export function classifyJongbuHouse(h, year) {
   }
   if (h.pick === 'depop') {
     // ── 조세특례제한법 §71의2 · 시행령 §68의2 인구감소지역 주택 — 종부세법 §8④(지방 저가주택)과는 별개의 특례
-    if (!Y.depop) return { kind: 'normal', ok: false, msg: `${Y.year}년에는 조특법 §71의2 인구감소지역 주택 특례가 종부세에 적용되지 않았습니다 (2024.12.31 신설, 2025년 귀속부터). 일반 주택으로 계산합니다.` };
+    if (!Y.depop) return { kind: 'normal', ok: false, msg: `${Y.year}년에는 조특법 §71의2 인구감소지역 주택 특례가 없었습니다 (2024.12.31 신설, 2024.1.4 이후 취득분). 일반 주택으로 계산합니다.` };
     if (!known) return { kind: 'normal', ok: false, msg: '주소(시·도, 시·군·구)를 고르면 인구감소지역 여부를 확인해 자동으로 판정합니다. 지금은 일반 주택으로 계산합니다.' };
     const d = h.acquireDate || '';
     const then = d ? depopAt(area, d) : area.depop;        // 「취득 당시」 구분 (2026.10.7 재지정 반영)
@@ -529,7 +542,9 @@ export function classifyJongbuHouse(h, year) {
     const periodOk = !!d && d >= from && d <= SECOND_HOME_END;
     const capitalExcluded = area.capital && !area.border;                    // 수도권(접경지역 제외)
     const metroExcluded = area.metroCity && !area.gun;                       // 광역시(군 제외)
-    const lim = isDepop && !area.capital ? Y.depop.outside : Y.depop.capital;   // 연도별 한도 (2025년 4억 → 2026년 수도권 밖 9억)
+    // 한도: 수도권 밖 인구감소지역 9억은 2025.8.14 이후 취득분부터(2026년 귀속~), 그 전 취득분·2025년 귀속까지는 4억
+    const nineOk = !Y.depop.nineFrom || (!!d && d >= Y.depop.nineFrom);
+    const lim = isDepop && !area.capital ? (nineOk ? Y.depop.outside : Y.depop.outsideOld) : Y.depop.capital;
     const priceOk = h.price > 0 && h.price <= lim;
     const checks = [
       { label: `취득시기 ${from} ~ ${SECOND_HOME_END} (조특법 §71의2②${isInterest ? ' · 관심지역은 2026.1.1 이후 취득분' : ''})`, ok: periodOk, detail: d || '취득일을 넣어 주세요' },
@@ -540,13 +555,13 @@ export function classifyJongbuHouse(h, year) {
       { label: '제외지역 ① 수도권 — 접경지역은 제외에서 빠짐', ok: !capitalExcluded, detail: area.capital ? (area.border ? '수도권이지만 접경지역 → 가능' : '수도권(접경지역 아님) → 제외') : '수도권 밖' },
       { label: '제외지역 ② 광역시 — 군 지역은 제외에서 빠짐', ok: !metroExcluded, detail: area.metroCity ? (area.gun ? '광역시의 군 → 가능' : '광역시의 구 → 제외') : '광역시 아님' },
       { label: '제외지역 ③ 기존 주택과 같은 시·군·구', ok: !h.sameSgg, detail: h.sameSgg ? '같은 시·군·구 → 제외' : '다른 시·군·구' },
-      { label: `기준시가 ${eokText(lim)} 이하 — 취득일 및 과세기준일(6.1) 현재`, ok: priceOk, detail: `${eokText(h.price || 0)} (${Y.year}년 기준 한도 ${eokText(lim)})` },
+      { label: `기준시가 ${eokText(lim)} 이하 — 취득일 및 과세기준일(6.1) 현재`, ok: priceOk, detail: `${eokText(h.price || 0)} (${Y.year}년 기준 한도 ${eokText(lim)}${Y.depop.nineFrom && isDepop && !area.capital ? (nineOk ? ' — 2025.8.14 이후 취득' : ' — 2025.8.13 이전 취득분은 4억') : ''})` },
       { label: '1주택을 보유한 상태에서 취득 · 인구감소지역 주택은 1채만', ok: null, detail: '입력 전제 — 해당하지 않으면 일반 주택으로 바꾸세요' },
     ];
     const ok = checks.every((x) => x.ok !== false);
     if (ok) {
       return { kind: 'depop', ok: true, basis: '조특법 §71의2②', checks,
-        msg: `인구감소지역 주택(조특법 특례) — ${where}, ${isDepop ? '인구감소지역' : '수도권 밖 관심지역'}, 기준시가 ${eokText(lim)} 이하입니다. 9.16~9.30 신청이 필요합니다. (조특법 §71의2③)` };
+        msg: `인구감소지역 주택(조특법 특례) — ${where}, ${isDepop ? '인구감소지역' : '수도권 밖 관심지역'}, 기준시가 ${eokText(lim)} 이하입니다. ${Y.depop.byCorrection ? '2024년 귀속은 정기 고지에 반영되지 않았으므로 경정청구로 적용받습니다(부칙: 2025.1.1 이후 결정·경정분부터).' : '9.16~9.30 신청이 필요합니다. (조특법 §71의2③)'}` };
     }
     const why = checks.find((x) => x.ok === false);
     return { kind: 'normal', ok: false, checks, msg: `${where} — 조특법 §71의2 인구감소지역 주택 요건 미충족 (${why.label.split(' (')[0]}: ${why.detail}). 일반 주택으로 계산합니다.` };

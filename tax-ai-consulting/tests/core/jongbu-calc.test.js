@@ -240,7 +240,11 @@ describe('인구감소지역 주택 — 조세특례제한법 §71의2 · 시행
   it('수도권 밖 인구감소지역: 기준시가 9억 이하 (1호 나목 1))', () => {
     expect(dp({ sido: '강원', name: '평창군', price: 8 * E })).toMatchObject({ kind: 'depop', basis: '조특법 §71의2②' });
     expect(dp({ sido: '강원', name: '평창군', price: 10 * E }).kind).toBe('normal');
-    expect(dp({ sido: '강원', name: '평창군', price: 8 * E, acquireDate: '2025-03-01' }).kind).toBe('depop');
+    // 9억은 2025.8.14 이후 취득분부터 (조특령 2025.11.28 개정 부칙 §3) — 그 전 취득분은 4억
+    expect(dp({ sido: '강원', name: '평창군', price: 8 * E, acquireDate: '2025-03-01' }).kind).toBe('normal');
+    expect(dp({ sido: '강원', name: '평창군', price: 8 * E, acquireDate: '2025-08-13' }).kind).toBe('normal');
+    expect(dp({ sido: '강원', name: '평창군', price: 8 * E, acquireDate: '2025-08-14' }).kind).toBe('depop');
+    expect(dp({ sido: '강원', name: '평창군', price: 4 * E, acquireDate: '2025-03-01' }).kind).toBe('depop');
   });
   it('수도권 인구감소지역은 접경지역만, 4억 이하 (1호 가목 1)·나목 2))', () => {
     expect(dp({ sido: '경기', name: '연천군', price: 4 * E }).kind).toBe('depop');
@@ -308,16 +312,17 @@ describe('귀속연도별 규정표', () => {
     expect(ends(rulesFor(2023).brackets2)).toEqual([0.005, 0.027]);
     expect(ends(rulesFor(2023).brackets3)).toEqual([0.005, 0.05]);
   });
-  it('특례 도입 시기: 일시적 2주택·지방 저가주택 2022~, 인구감소지역 주택 2025~', () => {
+  it('특례 도입 시기: 일시적 2주택·지방 저가주택 2022~, 인구감소지역 주택 2024~(경정)·2025~', () => {
     expect(rulesFor(2021).temp).toBeNull();
     expect(rulesFor(2022).temp.years).toBe(2);
     expect(rulesFor(2023).temp.years).toBe(3);
     expect(rulesFor(2021).rural).toBeNull();
     expect([2022, 2023, 2024].map((y) => rulesFor(y).rural.price)).toEqual([3 * E, 3 * E, 3 * E]);
     expect([2025, 2026].map((y) => rulesFor(y).rural.price)).toEqual([4 * E, 4 * E]);
-    expect([2021, 2022, 2023, 2024].every((y) => rulesFor(y).depop === null)).toBe(true);
+    expect([2021, 2022, 2023].every((y) => rulesFor(y).depop === null)).toBe(true);
+    expect(rulesFor(2024).depop).toMatchObject({ outside: 4 * E, byCorrection: true });   // 부칙: 2025.1.1 이후 결정·경정분부터
     expect(rulesFor(2025).depop.outside).toBe(4 * E);
-    expect(rulesFor(2026).depop.outside).toBe(9 * E);
+    expect(rulesFor(2026).depop).toMatchObject({ outside: 9 * E, outsideOld: 4 * E, nineFrom: '2025-08-14' });
   });
   it('yearSummary: 연도마다 10개 항목', () => {
     for (const y of JONGBU_YEARS) expect(yearSummary(y)).toHaveLength(10);
@@ -391,13 +396,16 @@ describe('연도별 집 종류 판정', () => {
     expect(cap('가평군', 2024)).toBe('normal');
     expect(cap('가평군', 2025)).toBe('rural');
   });
-  it('인구감소지역 주택(조특법): 2024년까지 없음 / 2025년 4억 / 2026년 수도권 밖 9억·관심지역', () => {
-    const d = (o, y) => c({ pick: 'depop', sido: '강원', name: '평창군', acquireDate: '2024-06-01', ...o }, y).kind;
-    expect(d({}, 2024)).toBe('normal');
-    expect(d({}, 2025)).toBe('depop');
-    expect(d({ price: 8 * E }, 2025)).toBe('normal');
-    expect(d({ price: 8 * E }, 2026)).toBe('depop');
-    expect(d({ name: '강릉시', acquireDate: '2026-03-01' }, 2026)).toBe('depop');
-    expect(d({ name: '강릉시', acquireDate: '2025-03-01' }, 2025)).toBe('normal');
+  it('인구감소지역 주택(조특법): 2023년까지 없음 / 2024년 경정으로 4억 / 2025년 4억 / 2026년 9억(2025.8.14 이후 취득)·관심지역', () => {
+    const d = (o, y) => c({ pick: 'depop', sido: '강원', name: '평창군', acquireDate: '2024-06-01', ...o }, y);
+    expect(d({}, 2023).kind).toBe('normal');
+    expect(d({ acquireDate: '2024-03-01' }, 2024).kind).toBe('depop');
+    expect(d({ acquireDate: '2024-03-01' }, 2024).msg).toContain('경정청구');
+    expect(d({}, 2025).kind).toBe('depop');
+    expect(d({ price: 8 * E }, 2025).kind).toBe('normal');
+    expect(d({ price: 8 * E }, 2026).kind).toBe('normal');                               // 2024.6.1 취득 → 4억
+    expect(d({ price: 8 * E, acquireDate: '2025-09-01' }, 2026).kind).toBe('depop');     // 2025.8.14 이후 취득 → 9억
+    expect(d({ name: '강릉시', acquireDate: '2026-03-01' }, 2026).kind).toBe('depop');
+    expect(d({ name: '강릉시', acquireDate: '2025-03-01' }, 2025).kind).toBe('normal');
   });
 });
