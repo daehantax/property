@@ -292,3 +292,155 @@ describe('표 무결성', () => {
     expect(new Set(BSP_STRUCTURES.map((s) => s.key)).size).toBe(BSP_STRUCTURES.length);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2009~2025년 고시 (책 참고자료 86~285쪽의 표와 대조)
+// ─────────────────────────────────────────────────────────────────────────────
+import { getNotice, BSP_YEARS } from '../../src/core/building-standard-price.js';
+
+describe('연도별 고시 (2009~2025)', () => {
+  it('2009~2026년 18개 연도를 모두 불러온다', () => {
+    expect(BSP_YEARS).toHaveLength(18);
+    expect(BSP_YEARS[0]).toBe(2026);
+    expect(BSP_YEARS[17]).toBe(2009);
+    for (const y of BSP_YEARS) {
+      const n = getNotice(y);
+      expect(n.structures.every((s) => [1, 2, 3, 4].includes(s.group) && s.name)).toBe(true);
+      expect(n.uses.every((u) => u.index > 0 && u.cat && u.name)).toBe(true);
+      expect(n.location[0][0]).toBe(0);
+    }
+    expect(() => getNotice(2008)).toThrow();
+  });
+
+  it('건물신축가격기준액', () => {
+    const base = { 2025: 850000, 2024: 830000, 2023: 820000, 2022: 780000, 2021: 740000, 2020: 730000, 2019: 710000,
+      2018: 690000, 2017: 670000, 2016: 660000, 2015: 650000, 2014: 640000, 2013: 620000, 2012: 610000,
+      2011: 580000, 2010: 540000, 2009: 510000 };
+    for (const [y, v] of Object.entries(base)) expect(getNotice(y).basePrice).toBe(v);
+  });
+
+  it('구조지수 — 연도별 변화', () => {
+    expect(findStructure('woodframe', 2025).index).toBe(120);
+    expect(findStructure('woodframe', 2016).index).toBe(130);
+    expect(findStructure('woodframe', 2009).index).toBe(100);
+    expect(findStructure('log', 2009).index).toBe(140);
+    expect(findStructure('lightsteel', 2019).index).toBe(75);
+    expect(findStructure('steelhouse', 2013).index).toBe(90);    // 2014년부터 100
+    expect(findStructure('steelhouse', 2014).index).toBe(100);
+    expect(findStructure('pipe', 2010).index).toBe(40);
+    expect(findStructure('rahmen', 2012)).toBeUndefined();       // 라멘조는 2013년 고시부터
+    expect(findStructure('steelpanel', 2015).index).toBe(80);
+    expect(findStructure('steeleps', 2016).index).toBe(85);
+  });
+
+  it('용도지수 — 연도별 번호·지수', () => {
+    expect(findUse(33, 2025).index).toBe(100);        // 학교 등: 2026년 102
+    expect(findUse(35, 2025).index).toBe(83);         // 고아원 등: 2026년 85
+    expect(findUse(1, 2009)).toMatchObject({ cat: '주거시설', index: 110, name: '아파트' });
+    expect(findUse(32, 2009)).toMatchObject({ cat: '근린생활시설', index: 90 });
+    expect(findUse(43, 2013).cat).toBe('창고시설');
+    expect(getNotice(2009).uses).toHaveLength(45);    // 44개 + 기타
+    expect(getNotice(2025).uses).toHaveLength(61);
+  });
+
+  it('위치지수 — 구간 수와 경계', () => {
+    expect(getNotice(2025).location).toHaveLength(45);
+    expect(getNotice(2014).location).toHaveLength(25);
+    expect(getNotice(2009).location).toHaveLength(13);
+    expect(locationIndex(799_999, 2009).index).toBe(95);
+    expect(locationIndex(800_000, 2009).index).toBe(100);
+    expect(locationIndex(30_000_000, 2013).index).toBe(135);
+    expect(locationIndex(1_700_000, 2025).index).toBe(111);
+    expect(locationIndex(0, 2023).index).toBe(75);
+  });
+
+  it('잔가율 — 2016~2025년은 최종잔존가치율 10%', () => {
+    expect(residualRate(1, 2024, { year: 2025 }).rate).toBe(0.982);
+    expect(residualRate(2, 2000, { year: 2020 }).rate).toBe(0.55);
+    expect(residualRate(4, 1990, { year: 2016 }).rate).toBe(0.1);
+  });
+
+  it('잔가율 — 2009~2015년은 Ⅰ·Ⅱ그룹 최종잔존가치율 20% (책 2015년 잔가율표)', () => {
+    expect(residualRate(1, 2015, { year: 2015 }).rate).toBe(1);
+    expect(residualRate(1, 1995, { year: 2015 }).rate).toBe(0.68);
+    expect(residualRate(2, 1995, { year: 2015 }).rate).toBe(0.6);
+    expect(residualRate(3, 1995, { year: 2015 }).rate).toBe(0.4);
+    expect(residualRate(4, 1996, { year: 2015 }).rate).toBe(0.145);
+    expect(residualRate(1, 1960, { year: 2015 }).rate).toBe(0.2);
+    expect(residualRate(2, 1975, { year: 2015 }).rate).toBe(0.2);
+    expect(residualRate(3, 1985, { year: 2015 }).rate).toBe(0.1);
+  });
+
+  it('구조별 내용연수 그룹 — 2015년까지는 철근콘크리트조가 Ⅱ그룹', () => {
+    expect(findStructure('rc', 2015).group).toBe(2);
+    expect(findStructure('rc', 2016).group).toBe(1);
+    expect(findStructure('steel', 2012).group).toBe(3);
+    expect(findStructure('cemblock', 2009).group).toBe(4);
+    expect(findStructure('panel', 2014).group).toBe(4);
+  });
+
+  it('양도세용 계산 — 2015년 철근콘크리트조 근린생활시설', () => {
+    // 650,000 × 1.00 × 0.95(42번 근생) × 1.00(…) × 0.68 → 천원 미만 버림
+    const use = getNotice(2015).uses.find((u) => u.name.startsWith('제1종'));
+    const loc = locationIndex(1_000_000, 2015);
+    const r = calcBuildingStandardPrice({
+      year: 2015, purpose: 'transfer', landPrice: 1_000_000,
+      parts: [{ structure: 'rc', use: use.no, area: 100, builtYear: 1995 }],
+    });
+    const expected = Math.floor(650000 * 1.0 * (use.index / 100) * (loc.index / 100) * 0.6 / 1000 + 1e-9) * 1000;
+    expect(r.year).toBe(2015);
+    expect(r.basePrice).toBe(650000);
+    expect(r.parts[0].residual.rate).toBe(0.6);       // Ⅱ그룹 40년·20%: 1 − 0.8×20/40
+    expect(r.parts[0].perM2).toBe(expected);
+    expect(r.total).toBe(expected * 100);
+  });
+
+  it('조정률 — 연도별 번호 체계', () => {
+    const rc = (y) => findStructure('rc', y);
+    const office = (y) => getNotice(y).uses.find((u) => u.cat === '업무시설' && u.name.startsWith('사무소'));
+    // 2015년: 20층 → 16~24층 110 (6번), 2016년부터: 16~20층 120 (7번)
+    expect(adjustmentRate({ year: 2015, structure: rc(2015), use: office(2015), topFloors: 20 }).items[0]).toMatchObject({ no: 6, index: 110 });
+    expect(adjustmentRate({ year: 2016, structure: rc(2016), use: office(2016), topFloors: 20 }).items[0]).toMatchObject({ no: 7, index: 120 });
+    // 연면적 4,000㎡: 2015년까지 3천㎡ 이상 110, 2016년부터 1천~5천㎡ 100
+    expect(adjustmentRate({ year: 2012, structure: rc(2012), use: office(2012), totalArea: 4000 }).rate).toBe(1.1);
+    expect(adjustmentRate({ year: 2020, structure: rc(2020), use: office(2020), totalArea: 4000 }).rate).toBe(1);
+    // 인텔리전트빌딩: 2009년 140, 2010~2014년 105/110
+    expect(adjustmentRate({ year: 2009, structure: rc(2009), use: office(2009), topFloors: 3, ibs: 11 }).rate).toBe(1.4);
+    expect(adjustmentRate({ year: 2013, structure: rc(2013), use: office(2013), topFloors: 10, ibs: 12 }).rate).toBe(1.1);
+    // 지하 1층: 2009년 18번, 2010~2014년 19번, 2015년 18번, 2016년~ 22번 — 모두 80
+    for (const [y, no] of [[2009, 18], [2012, 19], [2015, 18], [2021, 22]]) {
+      const a = adjustmentRate({ year: y, structure: rc(y), use: office(y), adjII: 'none', adjIV: [no] });
+      expect(a.items).toHaveLength(1);
+      expect(a.items[0]).toMatchObject({ sec: 'Ⅳ', index: 80 });
+    }
+    // 구조안전진단 D급: 2014년까지 70 (29번), 2015년부터 60
+    expect(adjustmentRate({ year: 2014, structure: rc(2014), use: office(2014), adjII: 'none', adjVII: [29] }).rate).toBe(0.7);
+    expect(adjustmentRate({ year: 2015, structure: rc(2015), use: office(2015), adjII: 'none', adjVII: [29] }).rate).toBe(0.6);
+    // 2015년 고시 표는 31번이 없고 32번이 철거대상(사용)
+    expect(getNotice(2015).scheme.table[31]).toBeUndefined();
+    expect(getNotice(2015).scheme.table[32].index).toBe(30);
+    expect(getNotice(2015).scheme.damage).toBe(34);
+    expect(getNotice(2009).scheme.damage).toBe(32);
+    expect(getNotice(2012).scheme.damage).toBe(33);
+  });
+
+  it('첨단기능아파트 (2009~2014년) — Ⅲ에서 가장 높은 지수 하나', () => {
+    const apt = (y) => findUse(1, y);
+    const rc = (y) => findStructure('rc', y);
+    const a = adjustmentRate({ year: 2012, structure: rc(2012), use: apt(2012), adjII: 'none', houseKind: 'multi', houseArea: 100, hitech: true });
+    expect(a.items[0]).toMatchObject({ no: 17, index: 110 });
+    const b = adjustmentRate({ year: 2009, structure: rc(2009), use: apt(2009), adjII: 'none', houseKind: 'multi', houseArea: 160, hitech: true });
+    expect(b.items).toHaveLength(1);
+    expect(b.items[0]).toMatchObject({ no: 16, index: 140 });
+    // 2016년 이후에는 없는 항목
+    expect(adjustmentRate({ year: 2020, structure: rc(2020), use: apt(2020), adjII: 'none', hitech: true }).items).toHaveLength(0);
+  });
+
+  it('기계식주차전용빌딩 — 연도별 대당 기준액·내용연수', () => {
+    expect(calcMechanicalParking({ year: 2025, builtYear: 2015, slots: 10 }).value).toBe(42_000_000);   // 600만 × 0.7 × 10대 (30년)
+    expect(calcMechanicalParking({ year: 2015, builtYear: 2005, slots: 10 }).value).toBe(33_000_000);  // 600만 × 0.55 × 10대 (20년)
+    expect(calcMechanicalParking({ year: 2014, builtYear: 2014, slots: 1 }).value).toBe(5_750_000);
+    expect(calcMechanicalParking({ year: 2013, builtYear: 2013, slots: 1 }).value).toBe(5_500_000);
+    expect(calcMechanicalParking({ year: 2009, builtYear: 1980, slots: 2 }).value).toBe(1_000_000);
+  });
+});

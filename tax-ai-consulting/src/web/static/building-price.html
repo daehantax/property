@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>건물 기준시가 계산기 — 2026.1.1. 시행 고시</title>
+<title>건물 기준시가 계산기 — 2009~2026년 고시</title>
 <link rel="stylesheet" href="styles.css">
 <style>
   .bp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 16px; }
@@ -47,20 +47,24 @@
 
 <div class="container">
   <p class="page-intro">
-    국세청 <b>「2026.1.1. 시행 건물 기준시가」</b>(고시 제2025-39호) 계산방법대로 일반 건물의 기준시가를 계산합니다.<br>
-    <b>㎡당 금액 = 860,000원 × 구조지수 × 용도지수 × 위치지수 × 경과연수별잔가율 (× 조정률)</b> → 1,000원 미만 버림 → × 면적.
+    국세청 <b>「건물 기준시가」 고시(2009~2026년)</b> 계산방법대로 일반 건물의 기준시가를 계산합니다.<br>
+    <b>㎡당 금액 = <span class="y-base">860,000</span>원 × 구조지수 × 용도지수 × 위치지수 × 경과연수별잔가율 (× 조정률)</b> → 1,000원 미만 버림 → × 면적.
     결과 표의 <b>밑줄 친 항목을 누르면 산식</b>을 볼 수 있습니다.
   </p>
   <div class="bp-scope">
     <b>적용 대상 확인</b> — 이 계산은 토지와 건물 가액을 <b>일괄 고시하지 않는</b> 일반 건축물(상가주택·근린생활시설·공장·창고 등)의 <b>건물분</b>만 평가합니다.
     공시가격이 있는 <b>아파트·연립·다세대(공동주택가격)</b>, <b>단독주택(개별주택가격)</b>, 국세청이 고시한 <b>상업용 건물·오피스텔</b>은 그 고시가격을 쓰므로 대상이 아닙니다.
-    토지는 개별공시지가로 따로 평가합니다. · 적용 시기: <b>2026.1.1. ~ 12.31.</b> 양도·상속·증여분
+    토지는 개별공시지가로 따로 평가합니다. · 적용 시기: <b><span class="y-year">2026</span>.1.1. ~ 12.31.</b> 양도·취득·상속·증여분
   </div>
 
   <!-- ① 계산 목적 -->
   <div class="panel">
     <div class="bp-sec" style="margin-top:0">
-      <h2>① 계산 목적</h2>
+      <h2>① 적용 연도 · 계산 목적</h2>
+      <label for="noticeYear" style="margin-top:6px">적용 연도 <span style="font-weight:400">(양도·취득·상속·증여일이 속하는 연도)</span></label>
+      <select id="noticeYear" style="max-width:460px"></select>
+      <p class="opt-note" style="margin-bottom:12px">기준액·구조/용도/위치지수·잔가율·조정률은 <b>해마다 다릅니다</b>. 연도를 바꾸면 아래 선택 목록이 그 해 고시 표로 바뀝니다.
+        양도세 환산취득가액에 쓰는 <b>취득 당시 기준시가</b>는 취득연도를 골라 계산합니다(2009년 이후 취득분).</p>
       <div class="seg" id="purposeSeg">
         <label><input type="radio" name="purpose" value="inherit" checked> 상속세 · 증여세</label>
         <label><input type="radio" name="purpose" value="transfer"> 양도소득세</label>
@@ -89,16 +93,17 @@
         <div><label>최고층수 (지하층·옥탑 제외)</label><input id="topFloors" inputmode="numeric" value="3"></div>
         <div><label>건물 전체 연면적 ㎡ (지하·옥탑 포함)</label><input id="totalArea" inputmode="decimal" value="65.42"></div>
         <div><label>지능형 건축물 인증</label>
-          <select id="ibs"><option value="0" selected>없음</option><option value="14">3등급·4등급 (110)</option><option value="15">1등급·2등급 (120)</option></select></div>
+          <select id="ibs"></select></div>
       </div>
       <p class="opt-note">일부만 소유해도 <b>한 동 전체</b> 기준으로 적습니다. 최고층수·연면적·지능형 인증 중 <b>가장 높은 지수 하나</b>만 적용됩니다.
         주거용 건물은 아파트만 최고층수 기준을 적용하고, 통나무조는 적용하지 않습니다.</p>
+      <p class="opt-note" id="wholeNotePast" hidden></p>
     </div>
 
     <!-- ④ 평가 대상 -->
     <div class="bp-sec" id="secParts">
       <h2>④ 평가 대상 건물</h2>
-      <p class="opt-note">층별로 <b>구조가 다르거나 용도가 여러 개</b>면 「부분 추가」로 나눠 입력합니다(책 68쪽).
+      <p class="opt-note">층별로 <b>구조가 다르거나 용도가 여러 개</b>면 「부분 추가」로 나눠 입력합니다.
         면적은 연면적이며, 집합건물은 전유면적 + 공용면적입니다.</p>
       <div id="parts"></div>
       <button type="button" class="btn-sub" id="addPart" style="margin-top:12px">＋ 부분 추가 (구조·용도가 다른 층)</button>
@@ -111,8 +116,7 @@
         <div><label>신축연도</label><input id="mechYear" inputmode="numeric" value="2016"></div>
         <div><label>주차대수</label><input id="mechSlots" inputmode="numeric" value="50"></div>
       </div>
-      <p class="opt-note">기준시가 = 6,000,000원 × 경과연수별잔가율(내용연수 30년) × 주차대수.
-        신축가격기준액·구조지수·위치지수·면적·조정률은 적용하지 않습니다(기계설비 포함).</p>
+      <p class="opt-note" id="mechNote"></p>
     </div>
 
     <button class="btn-primary" id="calcBtn">계산하기</button>

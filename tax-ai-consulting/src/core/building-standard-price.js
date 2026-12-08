@@ -15,7 +15,14 @@
  * ※ 책 본문 표의 오타 2건은 「주요조정내역」(책 머리)과 계산사례(책 54·58쪽)에 맞춰 바로잡았다.
  *     - 구조지수 2번 목구조: 본문 표 120 → 115 (2026년 하향조정)
  *     - 위치지수 18번 160만~200만원: 본문 표 118 → 108 (2026년 하향조정)
+ *
+ * 과거 연도(2009~2025년) 고시
+ *   같은 책 참고자료(책 86~285쪽)의 표를 building-standard-price-data.js 에 옮겨 두었다.
+ *   모든 계산 함수는 year(고시 적용 연도 = 양도·취득·상속·증여일이 속하는 연도)를 받으며, 생략하면 2026년이다.
+ *   연도마다 달라지는 것: 기준액 · 구조/용도/위치지수 · 내용연수 그룹과 최종잔존가치율 · 조정률 표 · 기계식주차 기준.
  */
+
+import { BSP_HISTORY } from './building-standard-price-data.js';
 
 export const BSP_YEAR = 2026;                 // 고시 적용 연도 (2026.1.1.~12.31. 양도·상속·증여분)
 export const BSP_BASE_PRICE = 860_000;        // ㎡당 건물신축가격기준액 (책 5쪽)
@@ -24,10 +31,18 @@ export const BSP_MECH_PARKING_UNIT = 6_000_000; // 기계식주차전용빌딩: 
 
 /** 내용연수 그룹 (책 34쪽) — 정액법, 최종잔존가치율 10% */
 export const BSP_GROUPS = {
-  1: { label: 'Ⅰ그룹', life: 50, rate: 0.018 },
-  2: { label: 'Ⅱ그룹', life: 40, rate: 0.0225 },
-  3: { label: 'Ⅲ그룹', life: 30, rate: 0.03 },
-  4: { label: 'Ⅳ그룹', life: 20, rate: 0.045 },
+  1: { label: 'Ⅰ그룹', life: 50, rate: 0.018, final: 0.1 },
+  2: { label: 'Ⅱ그룹', life: 40, rate: 0.0225, final: 0.1 },
+  3: { label: 'Ⅲ그룹', life: 30, rate: 0.03, final: 0.1 },
+  4: { label: 'Ⅳ그룹', life: 20, rate: 0.045, final: 0.1 },
+};
+
+/** 2009~2015년 고시의 내용연수 그룹 — Ⅰ·Ⅱ그룹의 최종잔존가치율이 20% 였다 (2016년부터 10%) */
+const GROUPS_UNTIL_2015 = {
+  1: { label: 'Ⅰ그룹', life: 50, rate: 0.016, final: 0.2 },
+  2: { label: 'Ⅱ그룹', life: 40, rate: 0.02, final: 0.2 },
+  3: { label: 'Ⅲ그룹', life: 30, rate: 0.03, final: 0.1 },
+  4: { label: 'Ⅳ그룹', life: 20, rate: 0.045, final: 0.1 },
 };
 
 /**
@@ -188,29 +203,194 @@ export const BSP_ADJ = {
   37: { sec: 'Ⅶ', index: null, name: '화재·지진 등으로 일부 훼손·멸실 — 정상 사용 면적비율' },
 };
 
-/** 조정률 Ⅳ의 「상가의 1층·2층」(20·21번)을 적용할 수 있는 용도번호 (책 44쪽 다.(5)) */
-const SHOP_FLOOR_USES = new Set([
-  3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29, 37, 38, 39, 40, 41,
-]);
-
-const LAW_REF = [
-  '소득세법 §99①1호 나목 (양도소득세 — 건물 기준시가)',
-  '상속세 및 증여세법 §61①2호 (상속세·증여세 — 건물 평가)',
-  '국세청 고시 제2025-39호 「2026.1.1. 시행 건물 기준시가」 (2025.12.31. 고시)',
-  '국세청 「2026년 건물 기준시가 계산방법 해설」(2026.2)',
-];
+/**
+ * 조정률 Ⅳ의 「상가의 1층·2층」을 적용할 수 있는 용도 구분 (책 44쪽 다.(5))
+ * 2026년 용도번호로는 3~22, 24~29, 37~41번. 연도마다 번호가 달라 용도 구분 이름으로 판정한다.
+ */
+const SHOP_FLOOR_CATS = ['숙박시설', '판매시설', '운수시설', '위락시설', '문화 및 집회시설', '운동시설', '의료시설', '업무시설', '근린생활시설'];
+const isShopFloorUse = (use) => SHOP_FLOOR_CATS.some((c) => use.cat.startsWith(c));
+const isResidential = (use) => use.cat === '주거시설';     // 주거용 건물 (2014년부터 1·2번, 2013년까지 1~3번)
+const isApartment = (use) => use.no === 1;                 // 모든 연도에서 용도번호 1 = 아파트
 
 const round = (x, digits) => { const m = 10 ** digits; return Math.round(x * m) / m; };
 
-export const findStructure = (key) => BSP_STRUCTURES.find((s) => s.key === key);
-export const findUse = (no) => BSP_USES.find((u) => u.no === Number(no));
+// ─────────────────────────────────────────────────────────────────────────────
+// 연도별 조정률 표 체계
+//   table    번호 → { 구분, 지수, 이름 }   (번호는 그 해 고시 표의 번호)
+//   roof     Ⅰ 지붕재료 번호들
+//   floors   Ⅱ 최고층수: [이 층수 이하, 번호]     area: Ⅱ 연면적: [이 면적 미만, 번호]
+//   ibs      Ⅱ 지능형(인텔리전트) 건축물 번호들
+//   detached Ⅲ 단독주택 [264㎡ 이상, 331㎡ 이상]   multi: Ⅲ 공동주택 [149㎡ 이상, 215㎡ 이상]
+//   hitech   Ⅲ 첨단기능아파트 번호 (2009~2014년만)
+//   iv·shop  Ⅳ 번호들 · 그중 「상가의 1·2층」     v: Ⅴ 개축     vi: Ⅵ 무벽     vii: Ⅶ     damage: 훼손 비율 번호
+// ─────────────────────────────────────────────────────────────────────────────
+const ROOF_SIMPLE = {
+  1: { sec: 'Ⅰ', index: 100, name: '지붕 — 슬래브·기와·토기와·시멘트기와·기타 신소재' },
+  2: { sec: 'Ⅰ', index: 80,  name: '지붕 — 패널·유리·슬레이트' },
+  3: { sec: 'Ⅰ', index: 60,  name: '지붕 — 함석·자연석·천막 기타 이와 유사한 것' },
+};
+// 2015~2022년: 동판·구리가 60 등급이었다 (2023년부터 100 등급 + 징크 추가)
+const ROOF_2015_2022 = {
+  1: { sec: 'Ⅰ', index: 100, name: '지붕 — 슬래브·기와·아스팔트슁글·동슁글·천연슬레이트·기타 신소재' },
+  2: BSP_ADJ[2],
+  3: { sec: 'Ⅰ', index: 60,  name: '지붕 — 함석·자연석·천막·초가·썬라이트·너와·동판·구리 등' },
+};
+// Ⅱ 최고층수·연면적 — 2009~2015년 구간 (번호 4~10 공통)
+const ADJ_II_UNTIL_2015 = {
+  4:  { sec: 'Ⅱ', index: 90,  name: '최고층수 5층 이하' },
+  5:  { sec: 'Ⅱ', index: 100, name: '최고층수 6층 이상~15층 이하' },
+  6:  { sec: 'Ⅱ', index: 110, name: '최고층수 16층 이상~24층 이하' },
+  7:  { sec: 'Ⅱ', index: 120, name: '최고층수 25층 이상' },
+  8:  { sec: 'Ⅱ', index: 90,  name: '연면적 1천㎡ 미만' },
+  9:  { sec: 'Ⅱ', index: 100, name: '연면적 1천㎡ 이상~3천㎡ 미만' },
+  10: { sec: 'Ⅱ', index: 110, name: '연면적 3천㎡ 이상' },
+};
+const FLOORS_UNTIL_2015 = [[5, 4], [15, 5], [24, 6], [Infinity, 7]];
+const AREA_UNTIL_2015 = [[1000, 8], [3000, 9], [Infinity, 10]];
+
+/** Ⅲ~Ⅶ 은 번호만 밀리고 내용이 거의 같아, 시작 번호와 달라지는 값만 받아 표를 만든다 */
+function tailTable(start, o) {
+  const t = {};
+  let n = start;
+  const put = (sec, index, name) => { t[n] = { sec, index, name }; n += 1; return n - 1; };
+  const m = {};
+  const detachedNote = o.detachedExcludesMulti ? ' (다중·다가구 제외)' : '';
+  m.detached = [put('Ⅲ', 120, `단독주택${detachedNote} 연면적 264㎡ 이상~331㎡ 미만`), put('Ⅲ', 140, `단독주택${detachedNote} 연면적 331㎡ 이상`)];
+  m.multi = [put('Ⅲ', 120, '공동주택 전유면적 149㎡ 이상~215㎡ 미만'), put('Ⅲ', 140, '공동주택 전유면적 215㎡ 이상')];
+  m.hitech = o.hitech ? put('Ⅲ', o.hitech, '첨단기능아파트') : null;
+  m.shop = [put('Ⅳ', 120, '상가의 1층')];
+  m.iv = [m.shop[0],
+    put('Ⅳ', 80, '최고층수 5층 이하 건물의 지하 1층'),
+    put('Ⅳ', 70, '최고층수 5층 이하 건물의 지하 2층 이상'),
+    put('Ⅳ', 60, '건물 부속(지하 포함) 주차장·기계실·보일러실·대피소·옥탑·물탱크실'),
+    put('Ⅳ', 60, '주택 간이부속건물 (창고·화장실·세면장 등)')];
+  const vName = o.partialRebuild ? '일부 개축' : '멸실 외 개축';
+  m.v = [put('Ⅴ', 110, `${vName} — 1회 개축`), put('Ⅴ', 120, `${vName} — 2회 이상 개축`)];
+  m.vi = [put('Ⅵ', 80, '무벽면적비율 1/4 초과~2/4 미만'), put('Ⅵ', 70, '무벽면적비율 2/4 이상~3/4 미만'), put('Ⅵ', 60, '무벽면적비율 3/4 이상')];
+  m.vii = o.grades.map(([g, index, desc]) => put('Ⅶ', index, `구조안전진단 ${g}급 (${desc})`));
+  if (o.skipBeforeDemolition) n += 1;      // 2015년 고시 표는 31번을 건너뛴다
+  m.vii.push(put('Ⅶ', 30, '법령에 의한 철거대상 건물 — 사용하는 경우'));
+  m.vii.push(put('Ⅶ', 0, '법령에 의한 철거대상 건물 — 사용하지 않는 경우'));
+  m.damage = put('Ⅶ', null, '화재·지진 등으로 일부 훼손·멸실 — 정상 사용 면적비율');
+  m.vii.push(m.damage);
+  return { table: t, ...m };
+}
+
+const GRADES_UNTIL_2014 = [['C', 90, '보조부재 손상'], ['D', 70, '주요부재 손상'], ['E', 30, '심각한 노후화']];
+const GRADES_2015 = [['B', 90, '보조부재 경미결함'], ['C', 80, '보조부재 손상'], ['D', 60, '주요부재 손상'], ['E', 30, '주요부재 심각한 결함']];
+
+function oldScheme(key, ibsTable, tailStart, tailOpts) {
+  const tail = tailTable(tailStart, tailOpts);
+  return {
+    key, ...tail,
+    table: { ...ROOF_SIMPLE, ...ADJ_II_UNTIL_2015, ...ibsTable, ...tail.table },
+    roof: [1, 2, 3], floors: FLOORS_UNTIL_2015, area: AREA_UNTIL_2015, ibs: Object.keys(ibsTable).map(Number),
+  };
+}
+
+const SCHEME_D = {     // 2016~2026년 (번호 1~37)
+  key: 'D', table: BSP_ADJ, roof: [1, 2, 3],
+  floors: [[5, 4], [10, 5], [15, 6], [20, 7], [Infinity, 8]],
+  area: [[1000, 9], [5000, 10], [10000, 11], [50000, 12], [Infinity, 13]],
+  ibs: [14, 15], detached: [16, 17], multi: [18, 19], hitech: null,
+  iv: [20, 21, 22, 23, 24, 25], shop: [20, 21], v: [26, 27], vi: [28, 29, 30], vii: [31, 32, 33, 34, 35, 36, 37], damage: 37,
+};
+const ADJ_SCHEMES = {
+  // 2009년: 인텔리전트빌딩 140 · 첨단기능아파트 140 (번호 1~32)
+  A: oldScheme('A', { 11: { sec: 'Ⅱ', index: 140, name: '인텔리전트 시스템 빌딩' } }, 12,
+    { detachedExcludesMulti: true, hitech: 140, grades: GRADES_UNTIL_2014 }),
+  // 2010~2014년: 빌딩관리요소 4가지 105 / 5가지 이상 110 · 첨단기능아파트 110 (번호 1~33)
+  B: oldScheme('B', {
+    11: { sec: 'Ⅱ', index: 105, name: '인텔리전트 시스템 빌딩 — 빌딩관리요소 4가지' },
+    12: { sec: 'Ⅱ', index: 110, name: '인텔리전트 시스템 빌딩 — 빌딩관리요소 5가지 이상' },
+  }, 13, { detachedExcludesMulti: true, hitech: 110, grades: GRADES_UNTIL_2014 }),
+  // 2015년: 지능형 건축물 인증 · 구조안전진단 B급 신설 (번호 1~34, 31번 없음)
+  C: oldScheme('C', {
+    11: { sec: 'Ⅱ', index: 110, name: '지능형 건축물 인증 3등급·4등급' },
+    12: { sec: 'Ⅱ', index: 120, name: '지능형 건축물 인증 1등급·2등급' },
+  }, 13, { partialRebuild: true, grades: GRADES_2015, skipBeforeDemolition: true }),
+  D: SCHEME_D,
+};
+ADJ_SCHEMES.C.table = { ...ADJ_SCHEMES.C.table, ...ROOF_2015_2022 };
+const SCHEME_D_UNTIL_2022 = { ...SCHEME_D, table: { ...BSP_ADJ, ...ROOF_2015_2022 } };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 연도별 고시 묶음
+// ─────────────────────────────────────────────────────────────────────────────
+/** 계산할 수 있는 고시 적용 연도 (최신순) */
+export const BSP_YEARS = [BSP_YEAR, ...Object.keys(BSP_HISTORY).map(Number).sort((a, b) => b - a)];
+
+const STRUCT_NAME = Object.fromEntries(BSP_STRUCTURES.map((s) => [s.key, s.name]));
+STRUCT_NAME.steelpanel = '철골조 중 조립식패널';                       // 2009~2015년 고시 (2016년부터 EPS패널 한정)
+const STRUCT_NAME_PAST = { steeleps: '철골조 중 조립식패널 (EPS패널에 한함)' };
+const GROUP_FROM_2016 = Object.fromEntries(BSP_STRUCTURES.map((s) => [s.key, s.group]));
+// 2009~2015년 고시의 구조별 그룹 (각 연도 「6. 경과연수별 잔가율의 적용」 가.)
+const GROUP_UNTIL_2015 = {
+  log: 1, src: 1,
+  rc: 2, stone: 2, pc: 2, woodframe: 2, rahmen: 2,
+  brick: 3, reinfconc: 3, cembrick: 3, steel: 3, steelhouse: 3, loess: 3, wood: 3, reinfblock: 3, alc: 3, wirepanel: 3, steelpanel: 3,
+  cemblock: 4, lightsteel: 4, pipe: 4, limebrick: 4, mudwall: 4, panel: 4, container: 4,
+  etc: 3,
+};
+
+const LAW_COMMON = [
+  '소득세법 §99①1호 나목 (양도소득세 — 건물 기준시가)',
+  '상속세 및 증여세법 §61①2호 (상속세·증여세 — 건물 평가)',
+];
+const noticeCache = new Map();
+
+/**
+ * 그 해 고시 한 벌을 돌려준다.
+ * @param {number} [year=2026] 고시 적용 연도 (그 해 1.1.~12.31. 양도·취득·상속·증여분)
+ * @returns {{ year, basePrice, groups, structures, uses, location, scheme, mech: {unit:number, group:number}, lawRef: string[] }}
+ */
+export function getNotice(year = BSP_YEAR) {
+  const y = Number(year);
+  if (noticeCache.has(y)) return noticeCache.get(y);
+  let n;
+  if (y === BSP_YEAR) {
+    n = {
+      year: y, basePrice: BSP_BASE_PRICE, groups: BSP_GROUPS, structures: BSP_STRUCTURES, uses: BSP_USES,
+      location: BSP_LOCATION, scheme: SCHEME_D, mech: { unit: BSP_MECH_PARKING_UNIT, group: 3 },
+      lawRef: [...LAW_COMMON,
+        '국세청 고시 제2025-39호 「2026.1.1. 시행 건물 기준시가」 (2025.12.31. 고시)',
+        '국세청 「2026년 건물 기준시가 계산방법 해설」(2026.2)'],
+    };
+  } else {
+    const h = BSP_HISTORY[y];
+    if (!h) throw new Error(`${year}년 고시는 지원하지 않습니다 (${BSP_YEARS[BSP_YEARS.length - 1]}~${BSP_YEAR}년만 가능).`);
+    const groupMap = y >= 2016 ? GROUP_FROM_2016 : GROUP_UNTIL_2015;
+    const structures = h.structures.map(([key, no, index]) => ({
+      key, no, index, group: groupMap[key], name: STRUCT_NAME_PAST[key] || STRUCT_NAME[key],
+    }));
+    structures.push({ key: 'etc', no: 0, name: STRUCT_NAME.etc, index: 100, group: 3 });
+    const uses = h.uses.map(([no, cat, index, name]) => ({ no, cat, index, name }));
+    uses.push({ no: 0, cat: '기타', index: 100, name: '기타 — 어느 용도로도 분류 곤란' });
+    n = {
+      year: y, basePrice: h.base, groups: y >= 2016 ? BSP_GROUPS : GROUPS_UNTIL_2015, structures, uses,
+      location: h.location,
+      scheme: h.adj === 'D' ? (y >= 2023 ? SCHEME_D : SCHEME_D_UNTIL_2022) : ADJ_SCHEMES[h.adj],
+      mech: { unit: h.mech[0], group: h.mech[1] },
+      lawRef: [...LAW_COMMON,
+        `국세청 고시 「${y}.1.1. 시행 건물 기준시가」`,
+        '국세청 「2026년 건물 기준시가 계산방법 해설」(2026.2) 참고자료 — 연도별 건물 기준시가'],
+    };
+  }
+  noticeCache.set(y, n);
+  return n;
+}
+
+export const findStructure = (key, year) => getNotice(year).structures.find((s) => s.key === key);
+export const findUse = (no, year) => getNotice(year).uses.find((u) => u.no === Number(no));
 
 /**
  * 위치지수 — ㎡당 개별공시지가로 구간을 찾는다 (책 32쪽).
  * @param {number} landPrice ㎡당 개별공시지가 [원]
+ * @param {number} [year=2026] 고시 적용 연도 — 구간 수가 2013년까지 13개, 2014년 25개, 2015년부터 45개
  * @returns {{ no: number, index: number, from: number, to: number|null }}
  */
-export function locationIndex(landPrice) {
+export function locationIndex(landPrice, year) {
+  const BSP_LOCATION = getNotice(year).location;     // 그 해 표 (아래 코드는 이 이름을 그대로 쓴다)
   const p = Number(landPrice) || 0;
   let i = 0;
   for (let k = 0; k < BSP_LOCATION.length; k++) if (p >= BSP_LOCATION[k][0]) i = k;
@@ -251,35 +431,44 @@ export function weightedLandPrice(lots) {
  *
  * @param {1|2|3|4} group 내용연수 그룹
  * @param {number} builtYear 신축연도
- * @param {{ remodelYear?: number }} [opts] 리모델링(대수선) 연도 — 상속·증여일 때만 넘긴다
+ * @param {{ remodelYear?: number, year?: number }} [opts]
+ *   remodelYear: 리모델링(대수선) 연도 — 상속·증여일 때만 넘긴다
+ *   year: 고시 적용 연도(기본 2026). 2009~2015년 고시는 Ⅰ·Ⅱ그룹 최종잔존가치율이 20% (연 상각률 0.016·0.02)
  */
 export function residualRate(group, builtYear, opts = {}) {
-  const g = BSP_GROUPS[group];
+  const notice = getNotice(opts.year);
+  const Y = notice.year;                                      // 경과연수 = 고시 적용 연도 − 신축연도
+  const g = notice.groups[group];
   const N = g.life;
-  const n = Math.max(BSP_YEAR - Number(builtYear), 0);
-  const base = Math.max(round(1 - (1 - BSP_FINAL_RESIDUAL) * n / N, 6), BSP_FINAL_RESIDUAL);
-  const out = { group, groupLabel: g.label, life: N, yearlyRate: g.rate, elapsed: n, baseRate: base, rate: base, remodel: null };
+  const R = g.final;                                          // 최종잔존가치율
+  const n = Math.max(Y - Number(builtYear), 0);
+  const base = Math.max(round(1 - (1 - R) * n / N, 6), R);
+  const out = { year: Y, group, groupLabel: g.label, life: N, final: R, yearlyRate: g.rate, elapsed: n, baseRate: base, rate: base, remodel: null };
 
   const ry = Number(opts.remodelYear);
-  if (ry && ry >= Number(builtYear) && ry <= BSP_YEAR) {
+  if (ry && ry >= Number(builtYear) && ry <= Y) {
     const m = Math.min(ry - Number(builtYear), N);            // ⓝ: 리모델링 시점 경과연수 (N 이하)
     const eff = n - 0.3 * m;                                  // n − 0.3ⓝ
-    const rn = eff > N ? BSP_FINAL_RESIDUAL
-      : Math.max(round(1 - (1 - BSP_FINAL_RESIDUAL) * eff / N, 6), BSP_FINAL_RESIDUAL);
+    const rn = eff > N ? R : Math.max(round(1 - (1 - R) * eff / N, 6), R);
     out.remodel = { year: ry, elapsedAtRemodel: m, surcharge: round(rn - base, 6) };
     out.rate = rn;
   }
   return out;
 }
 
-const floorsAdjNo = (f) => (f <= 5 ? 4 : f <= 10 ? 5 : f <= 15 ? 6 : f <= 20 ? 7 : 8);
-const areaAdjNo = (a) => (a < 1000 ? 9 : a < 5000 ? 10 : a < 10000 ? 11 : a < 50000 ? 12 : 13);
+const floorsAdjNo = (scheme, f) => scheme.floors.find(([max]) => f <= max)[1];
+const areaAdjNo = (scheme, a) => scheme.area.find(([lt]) => a < lt)[1];
 
 /**
  * 개별건물의 특성에 따른 조정률 (책 39~44쪽) — 상속·증여에만 적용.
  * 구분 Ⅰ~Ⅶ 각각에서 지수 하나씩을 골라 "모두 곱한다" (중복 적용, 책 43쪽 다.(2)).
  *
+ * 번호(roof·ibs·adjIV…)는 "그 해 고시 표의 번호"다. 연도별 번호는 getNotice(year).scheme 에 들어 있다
+ * (아래 설명의 번호는 2016~2026년 기준).
+ *
  * @param {object} p
+ * @param {number} [p.year=2026] 고시 적용 연도
+ * @param {boolean} [p.hitech]  Ⅲ 첨단기능아파트 (2009~2014년 고시만)
  * @param {object} p.structure  findStructure() 결과
  * @param {object} p.use        findUse() 결과
  * @param {1|2|3} [p.roof]      Ⅰ 지붕재료 번호 — 구조지수 100 미만일 때만 적용
@@ -299,12 +488,14 @@ const areaAdjNo = (a) => (a < 1000 ? 9 : a < 5000 ? 10 : a < 10000 ? 11 : a < 50
 export function adjustmentRate(p) {
   const items = [];
   const warnings = [];
+  const S = getNotice(p.year).scheme;        // 그 해 조정률 표 체계
+  const BSP_ADJ = S.table;                   // (아래 코드는 이 이름을 그대로 쓴다)
   const add = (no, index) => items.push({ sec: BSP_ADJ[no].sec, no, index: index ?? BSP_ADJ[no].index, name: BSP_ADJ[no].name });
   const { structure, use } = p;
-  const residential = use.no === 1 || use.no === 2;
+  const residential = isResidential(use);
 
   // Ⅰ 지붕재료 — 구조지수가 100 미만인 경우에만
-  if (p.roof && structure.index < 100) add(Number(p.roof));
+  if (S.roof.includes(Number(p.roof)) && structure.index < 100) add(Number(p.roof));
 
   // Ⅱ 최고층수·연면적·지능형 건축물 — 해당 항목 중 "가장 높은" 지수 하나
   //    통나무조 제외. 주거용건물은 아파트에 한해 최고층수 기준만 적용.
@@ -315,11 +506,11 @@ export function adjustmentRate(p) {
       const floors = Number(p.topFloors) || 0;
       const total = Number(p.totalArea) || 0;
       if (residential) {
-        if (use.no === 1 && floors > 0) cands.push(floorsAdjNo(floors));
+        if (isApartment(use) && floors > 0) cands.push(floorsAdjNo(S, floors));
       } else {
-        if (floors > 0) cands.push(floorsAdjNo(floors));
-        if (total > 0) cands.push(areaAdjNo(total));
-        if (Number(p.ibs) === 14 || Number(p.ibs) === 15) cands.push(Number(p.ibs));
+        if (floors > 0) cands.push(floorsAdjNo(S, floors));
+        if (total > 0) cands.push(areaAdjNo(S, total));
+        if (S.ibs.includes(Number(p.ibs))) cands.push(Number(p.ibs));
       }
       if (cands.length) add(cands.reduce((a, b) => (BSP_ADJ[b].index > BSP_ADJ[a].index ? b : a)));
     }
@@ -329,31 +520,34 @@ export function adjustmentRate(p) {
 
   // Ⅲ 단독주택 연면적 / 공동주택 전유면적 — 가장 높은 지수 하나
   const ha = Number(p.houseArea) || 0;
+  const iii = [];
   if (residential && ha > 0) {
-    if (p.houseKind === 'detached') { if (ha >= 331) add(17); else if (ha >= 264) add(16); }
-    if (p.houseKind === 'multi')    { if (ha >= 215) add(19); else if (ha >= 149) add(18); }
+    if (p.houseKind === 'detached') { if (ha >= 331) iii.push(S.detached[1]); else if (ha >= 264) iii.push(S.detached[0]); }
+    if (p.houseKind === 'multi')    { if (ha >= 215) iii.push(S.multi[1]); else if (ha >= 149) iii.push(S.multi[0]); }
   }
+  if (residential && p.hitech && S.hitech) iii.push(S.hitech);       // 첨단기능아파트 (2009~2014년)
+  if (iii.length) add(iii.reduce((a, b) => (BSP_ADJ[b].index > BSP_ADJ[a].index ? b : a)));
 
   // Ⅳ 상가 1·2층, 지하층, 부속 주차장 등 — 해당 항목 중 "가장 낮은" 지수 하나
-  const iv = (p.adjIV || []).map(Number).filter((n) => n >= 20 && n <= 25);
+  const iv = (p.adjIV || []).map(Number).filter((n) => S.iv.includes(n));
   if (iv.length) {
     const pick = iv.reduce((a, b) => (BSP_ADJ[b].index < BSP_ADJ[a].index ? b : a));
     add(pick);
-    if ((pick === 20 || pick === 21) && !SHOP_FLOOR_USES.has(use.no)) {
+    if (S.shop.includes(pick) && !isShopFloorUse(use)) {
       warnings.push(`「${BSP_ADJ[pick].name}」 조정률은 숙박·판매·운수·위락·문화집회·운동·의료·업무·근린생활시설에 한해 적용합니다(책 44쪽). 선택한 용도(${use.cat})가 대상인지 확인하세요.`);
     }
   }
 
   // Ⅴ 일부 개축 (개축 부분에 한함)
-  if (Number(p.adjV) === 26 || Number(p.adjV) === 27) add(Number(p.adjV));
+  if (S.v.includes(Number(p.adjV))) add(Number(p.adjV));
 
   // Ⅵ 무벽건물
-  if ([28, 29, 30].includes(Number(p.adjVI))) add(Number(p.adjVI));
+  if (S.vi.includes(Number(p.adjVI))) add(Number(p.adjVI));
 
   // Ⅶ 구조안전진단·철거대상·훼손 — 가장 낮은 지수 하나
-  const vii = (p.adjVII || []).map(Number).filter((n) => n >= 31 && n <= 37);
+  const vii = (p.adjVII || []).map(Number).filter((n) => S.vii.includes(n));
   if (vii.length) {
-    const idx = (n) => (n === 37 ? Math.min(Math.max(Number(p.damageRatio) || 0, 0), 100) : BSP_ADJ[n].index);
+    const idx = (n) => (n === S.damage ? Math.min(Math.max(Number(p.damageRatio) || 0, 0), 100) : BSP_ADJ[n].index);
     const pick = vii.reduce((a, b) => (idx(b) < idx(a) ? b : a));
     add(pick, idx(pick));
   }
@@ -373,23 +567,25 @@ export function adjustmentRate(p) {
  * @param {number} part.builtYear 신축연도
  * @param {number} [part.remodelYear] 리모델링(대수선) 연도 — 상속·증여만
  *   + adjustmentRate() 의 입력 항목(roof, adjIV …)
- * @param {object} ctx { purpose: 'transfer'|'inherit', locIndex: number, topFloors, totalArea, ibs }
+ * @param {object} ctx { purpose: 'transfer'|'inherit', year, locIndex: number, topFloors, totalArea, ibs }
  */
 export function calcPart(part, ctx) {
-  const structure = findStructure(part.structure);
-  const use = findUse(part.use);
+  const notice = getNotice(ctx.year);
+  const structure = findStructure(part.structure, notice.year);
+  const use = findUse(part.use, notice.year);
   if (!structure) throw new Error(`알 수 없는 구조: ${part.structure}`);
   if (!use) throw new Error(`알 수 없는 용도번호: ${part.use}`);
   const isInherit = ctx.purpose === 'inherit';
   const area = Number(part.area) || 0;
 
-  const residual = residualRate(structure.group, part.builtYear, isInherit ? { remodelYear: part.remodelYear } : {});
+  const residual = residualRate(structure.group, part.builtYear,
+    { year: notice.year, remodelYear: isInherit ? part.remodelYear : undefined });
   const adj = isInherit
-    ? adjustmentRate({ ...part, structure, use, topFloors: ctx.topFloors, totalArea: ctx.totalArea, ibs: ctx.ibs })
+    ? adjustmentRate({ ...part, year: notice.year, structure, use, topFloors: ctx.topFloors, totalArea: ctx.totalArea, ibs: ctx.ibs })
     : { rate: 1, items: [], warnings: [] };
 
   // 지수는 정수(예: 115)로 곱한 뒤 나눠 부동소수 오차를 줄인다. 1,000원 미만 버림.
-  const raw = BSP_BASE_PRICE * structure.index * use.index * ctx.locIndex / 1_000_000 * residual.rate * adj.rate;
+  const raw = notice.basePrice * structure.index * use.index * ctx.locIndex / 1_000_000 * residual.rate * adj.rate;
   const perM2 = Math.floor((raw + 1e-6) / 1000) * 1000;
   const value = Math.round(perM2 * area);
 
@@ -412,21 +608,28 @@ export function calcPart(part, ctx) {
  * 기계식주차전용빌딩 (책 15쪽 61번, 17쪽 (11))
  *   기준시가 = 6,000,000원 × 경과연수별잔가율(내용연수 30년) × 주차대수
  *   신축가격기준액·구조지수·위치지수·건물면적·조정률은 적용하지 않는다.
+ *
+ * 연도별 기준: 2016년~ 600만원·내용연수 30년 / 2015년 600만원·20년 / 2014년 575만원·20년
+ *              2013년 550만원·20년 / 2009~2012년 500만원·20년
  */
-export function calcMechanicalParking({ builtYear, slots }) {
-  const residual = residualRate(3, builtYear);
+export function calcMechanicalParking({ builtYear, slots, year }) {
+  const notice = getNotice(year);
+  const { unit, group } = notice.mech;
+  const residual = residualRate(group, builtYear, { year: notice.year });
   const n = Number(slots) || 0;
   return {
+    year: notice.year, unit,
     residual, slots: n,
-    perSlot: BSP_MECH_PARKING_UNIT * residual.rate,
-    value: Math.round(BSP_MECH_PARKING_UNIT * residual.rate * n),
+    perSlot: unit * residual.rate,
+    value: Math.round(unit * residual.rate * n),
   };
 }
 
 /**
- * 건물 기준시가 계산 (2026.1.1. 시행 고시)
+ * 건물 기준시가 계산 (2009~2026년 고시)
  *
  * @param {object} input
+ * @param {number} [input.year=2026] 고시 적용 연도 — 양도·취득·상속·증여일이 속하는 연도
  * @param {'transfer'|'inherit'} input.purpose  transfer: 양도소득세 / inherit: 상속세·증여세
  * @param {{ area: number, price: number }[]} [input.lots]  부속토지 필지별 면적·㎡당 개별공시지가
  * @param {number} [input.landPrice]   ㎡당 개별공시지가 (필지가 하나면 이것만)
@@ -438,6 +641,7 @@ export function calcMechanicalParking({ builtYear, slots }) {
  */
 export function calcBuildingStandardPrice(input) {
   const purpose = input.purpose === 'transfer' ? 'transfer' : 'inherit';
+  const notice = getNotice(input.year);
   const warnings = [];
 
   // 위치지수
@@ -447,16 +651,16 @@ export function calcBuildingStandardPrice(input) {
   if (input.noLandPrice) {
     loc = { no: 0, index: 100, from: null, to: null, fixed: true };
   } else {
-    loc = locationIndex(land.avgPrice);
-    if (!(land.avgPrice > 0)) warnings.push('㎡당 개별공시지가가 입력되지 않아 위치지수 최저 구간(78)으로 계산했습니다.');
+    loc = locationIndex(land.avgPrice, notice.year);
+    if (!(land.avgPrice > 0)) warnings.push(`㎡당 개별공시지가가 입력되지 않아 위치지수 최저 구간(${loc.index})으로 계산했습니다.`);
   }
 
-  const ctx = { purpose, locIndex: loc.index, topFloors: input.topFloors, totalArea: input.totalArea, ibs: input.ibs };
+  const ctx = { purpose, year: notice.year, locIndex: loc.index, topFloors: input.topFloors, totalArea: input.totalArea, ibs: input.ibs };
   const parts = (input.parts || []).map((p) => calcPart(p, ctx));
   for (const p of parts) {
     for (const w of p.adjustment.warnings) warnings.push(w);
     if (purpose === 'inherit' && !p.adjustment.items.some((it) => it.sec === 'Ⅱ')
-        && p.use.no !== 1 && p.use.no !== 2 && p.structure.key !== 'log') {
+        && !isResidential(p.use) && p.structure.key !== 'log') {
       warnings.push('건물 전체 최고층수·연면적이 입력되지 않아 조정률 Ⅱ(최고층수·연면적)를 적용하지 않았습니다.');
     }
   }
@@ -465,12 +669,12 @@ export function calcBuildingStandardPrice(input) {
   const totalArea = parts.reduce((s, p) => s + p.area, 0);
 
   return {
-    year: BSP_YEAR,
+    year: notice.year,
     purpose,
-    basePrice: BSP_BASE_PRICE,
+    basePrice: notice.basePrice,
     land, location: loc,
     parts, total, totalArea,
     warnings: [...new Set(warnings)],
-    lawRef: LAW_REF,
+    lawRef: notice.lawRef,
   };
 }
