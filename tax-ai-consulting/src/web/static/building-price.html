@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>건물 기준시가 계산기 — 2026.1.1. 시행 고시</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  .bp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 16px; }
+  .bp-grid .wide { grid-column: 1 / -1; }
+  .bp-sec { margin-top: 16px; }
+  .bp-sec > h2 { margin: 0 0 4px; font-size: 17px; color: #123a54; }
+  .opt-note { font-size: 13px; color: #5f7180; margin: 3px 0 0; line-height: 1.55; }
+  .bp-row { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 10px; align-items: end; margin-top: 8px; }
+  .bp-row label { margin-top: 0; }
+  .bp-part { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 12px; background: #fbfcfd; }
+  .bp-part-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .bp-part-head b { font-size: 15.5px; color: #1a5276; }
+  .bp-part details { margin-top: 14px; border-top: 1px dashed #d3dae1; padding-top: 10px; }
+  .bp-part summary { cursor: pointer; font-weight: 700; font-size: 14.5px; color: #1a5276; }
+  .btn-sub { padding: 8px 14px; border: 1px solid #b4c0cb; border-radius: 9px; background: #fff; color: #1a5276;
+    font-size: 14px; font-weight: 700; cursor: pointer; font-family: inherit; }
+  .btn-sub:hover { border-color: #1a5276; }
+  .btn-del { padding: 6px 10px; border: 1px solid #e0c4c0; border-radius: 8px; background: #fff; color: #943126;
+    font-size: 13px; cursor: pointer; font-family: inherit; white-space: nowrap; }
+  .seg { display: flex; gap: 8px; flex-wrap: wrap; }
+  .seg label { display: flex; align-items: center; gap: 7px; margin: 0; padding: 9px 14px; border: 1px solid #d3dae1;
+    border-radius: 10px; background: #fff; cursor: pointer; font-weight: 700; }
+  .seg label:has(input:checked) { border-color: var(--navy); background: #eaf2f8; color: #123a54; }
+  .seg input { width: auto; }
+  .chk { display: flex; align-items: center; gap: 8px; font-weight: 400; margin-top: 10px; }
+  .chk input { width: auto; }
+  .bp-warn { background: #fef5e7; border: 1px solid #f5cba7; border-radius: 10px; padding: 10px 14px; font-size: 14px;
+    color: #7e5109; margin: 0 0 12px; line-height: 1.6; }
+  .bp-scope { background: #eaf2f8; border: 1px solid #aed6f1; border-radius: 10px; padding: 12px 16px; font-size: 14px;
+    color: #1b4f72; line-height: 1.65; margin: 0 0 16px; }
+  #bpResult { margin-top: 18px; min-height: 120px; }
+  .notice td.c, .notice th.c { text-align: right; font-variant-numeric: tabular-nums; }
+  .notice td small { display: block; font-size: 12.5px; color: #5f7180; font-weight: 400; }
+  [hidden] { display: none !important; }
+  @media (max-width: 700px) { .bp-row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<nav class="topnav" data-page="building-price"></nav>
+<script src="nav.js"></script>
+
+<div class="container">
+  <p class="page-intro">
+    국세청 <b>「2026.1.1. 시행 건물 기준시가」</b>(고시 제2025-39호) 계산방법대로 일반 건물의 기준시가를 계산합니다.<br>
+    <b>㎡당 금액 = 860,000원 × 구조지수 × 용도지수 × 위치지수 × 경과연수별잔가율 (× 조정률)</b> → 1,000원 미만 버림 → × 면적.
+    결과 표의 <b>밑줄 친 항목을 누르면 산식</b>을 볼 수 있습니다.
+  </p>
+  <div class="bp-scope">
+    <b>적용 대상 확인</b> — 이 계산은 토지와 건물 가액을 <b>일괄 고시하지 않는</b> 일반 건축물(상가주택·근린생활시설·공장·창고 등)의 <b>건물분</b>만 평가합니다.
+    공시가격이 있는 <b>아파트·연립·다세대(공동주택가격)</b>, <b>단독주택(개별주택가격)</b>, 국세청이 고시한 <b>상업용 건물·오피스텔</b>은 그 고시가격을 쓰므로 대상이 아닙니다.
+    토지는 개별공시지가로 따로 평가합니다. · 적용 시기: <b>2026.1.1. ~ 12.31.</b> 양도·상속·증여분
+  </div>
+
+  <!-- ① 계산 목적 -->
+  <div class="panel">
+    <div class="bp-sec" style="margin-top:0">
+      <h2>① 계산 목적</h2>
+      <div class="seg" id="purposeSeg">
+        <label><input type="radio" name="purpose" value="inherit" checked> 상속세 · 증여세</label>
+        <label><input type="radio" name="purpose" value="transfer"> 양도소득세</label>
+      </div>
+      <p class="opt-note">「개별건물의 특성에 따른 조정률」과 「리모델링 할증」은 <b>상속·증여에만</b> 적용합니다. 양도소득세는 구조·용도·위치지수와 잔가율만 곱합니다.</p>
+      <div class="seg" style="margin-top:12px" id="kindSeg">
+        <label><input type="radio" name="kind" value="normal" checked> 일반 건물</label>
+        <label><input type="radio" name="kind" value="mech"> 기계식주차전용빌딩</label>
+      </div>
+    </div>
+
+    <!-- ② 부속토지 공시지가 → 위치지수 -->
+    <div class="bp-sec" id="secLand">
+      <h2>② 부속토지 ㎡당 개별공시지가 <small style="font-weight:400;font-size:13.5px;color:#5f7180">→ 위치지수</small></h2>
+      <p class="opt-note">양도·상속·증여일 현재 <b>공시되어 있는</b> 가장 최근 개별공시지가를 넣습니다(통상 5월 말 공시 — 그 전이면 전년도분).
+        부속토지가 여러 필지면 「필지 추가」로 면적과 함께 넣으면 <b>면적 가중평균</b>으로 계산합니다.</p>
+      <div id="lots"></div>
+      <button type="button" class="btn-sub" id="addLot" style="margin-top:10px">＋ 필지 추가</button>
+      <label class="chk"><input type="checkbox" id="noLand"> 수상가옥 등 공시지가를 산정하기 곤란 (위치지수 100 적용)</label>
+    </div>
+
+    <!-- ③ 건물 전체 현황 (조정률 Ⅱ) — 상속·증여만 -->
+    <div class="bp-sec" id="secWhole">
+      <h2>③ 건물 전체 현황 <small style="font-weight:400;font-size:13.5px;color:#5f7180">→ 조정률 Ⅱ (상속·증여)</small></h2>
+      <div class="bp-grid">
+        <div><label>최고층수 (지하층·옥탑 제외)</label><input id="topFloors" inputmode="numeric" value="3"></div>
+        <div><label>건물 전체 연면적 ㎡ (지하·옥탑 포함)</label><input id="totalArea" inputmode="decimal" value="65.42"></div>
+        <div><label>지능형 건축물 인증</label>
+          <select id="ibs"><option value="0" selected>없음</option><option value="14">3등급·4등급 (110)</option><option value="15">1등급·2등급 (120)</option></select></div>
+      </div>
+      <p class="opt-note">일부만 소유해도 <b>한 동 전체</b> 기준으로 적습니다. 최고층수·연면적·지능형 인증 중 <b>가장 높은 지수 하나</b>만 적용됩니다.
+        주거용 건물은 아파트만 최고층수 기준을 적용하고, 통나무조는 적용하지 않습니다.</p>
+    </div>
+
+    <!-- ④ 평가 대상 -->
+    <div class="bp-sec" id="secParts">
+      <h2>④ 평가 대상 건물</h2>
+      <p class="opt-note">층별로 <b>구조가 다르거나 용도가 여러 개</b>면 「부분 추가」로 나눠 입력합니다(책 68쪽).
+        면적은 연면적이며, 집합건물은 전유면적 + 공용면적입니다.</p>
+      <div id="parts"></div>
+      <button type="button" class="btn-sub" id="addPart" style="margin-top:12px">＋ 부분 추가 (구조·용도가 다른 층)</button>
+    </div>
+
+    <!-- 기계식주차전용빌딩 -->
+    <div class="bp-sec" id="secMech" hidden>
+      <h2>② 기계식주차전용빌딩</h2>
+      <div class="bp-grid">
+        <div><label>신축연도</label><input id="mechYear" inputmode="numeric" value="2016"></div>
+        <div><label>주차대수</label><input id="mechSlots" inputmode="numeric" value="50"></div>
+      </div>
+      <p class="opt-note">기준시가 = 6,000,000원 × 경과연수별잔가율(내용연수 30년) × 주차대수.
+        신축가격기준액·구조지수·위치지수·면적·조정률은 적용하지 않습니다(기계설비 포함).</p>
+    </div>
+
+    <button class="btn-primary" id="calcBtn">계산하기</button>
+  </div>
+
+  <div class="panel" id="bpResult">
+    <div class="result-empty" id="empty" style="margin-top:40px">입력값을 넣고 「계산하기」를 누르세요.</div>
+    <div id="result" style="display:none"></div>
+  </div>
+</div>
+
+<script src="building-price.js"></script>
+</body>
+</html>
