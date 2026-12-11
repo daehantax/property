@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>양도소득세 중과 판정기 — 2주택 vs 3주택 중과</title>
+<title>양도소득세 다주택 중과 판정기 — 3주택(§167의3)·2주택(§167의10)</title>
 <link rel="stylesheet" href="styles.css">
 <style>
   .hj-layout { display: flex; gap: 18px; align-items: flex-start; }
-  #hjForm { width: 440px; flex-shrink: 0; }
+  #hjForm { width: 500px; flex-shrink: 0; }
   #hjResult { flex: 1; min-width: 0; min-height: 400px; }
   .card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
   .card > h4 { margin: 0 0 8px; font-size: 14.5px; color: var(--navy); }
@@ -44,6 +44,44 @@
   .reasons li { font-size: 14.5px; margin: 4px 0; line-height: 1.6; }
   .muted { font-size: 13.5px; color: #5f7180; margin-top: 10px; line-height: 1.6; }
   .lawref { margin-top: 12px; font-size: 13px; color: #5f7180; border-top: 1px solid var(--line); padding-top: 8px; }
+
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; font-size: 13px; color: #5f7180; }
+  .presets button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 11px; font-size: 13px; cursor: pointer; font-family: inherit; color: var(--navy); }
+  .presets button:hover { background: #eaf2f8; }
+  .full { grid-column: 1 / -1; }
+  .chk { display: flex; gap: 7px; align-items: flex-start; font-size: 13.5px; line-height: 1.5; margin: 5px 0; cursor: pointer; }
+  .chk input { margin-top: 3px; flex-shrink: 0; width: auto; }
+  .subbox { margin-top: 10px; padding: 10px; border-radius: 8px; background: #f4f8fb; border: 1px solid #dbe7f0; }
+  .subbox > b { display: block; font-size: 13.5px; color: var(--navy); margin-bottom: 6px; }
+  .hint { font-size: 12.5px; color: #74869a; line-height: 1.5; margin-top: 3px; }
+  details.more { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
+  details.more > summary { cursor: pointer; font-size: 13.5px; font-weight: 700; color: #47606f; }
+  .row-mini h5 { margin: 0 0 8px; font-size: 14px; color: #34495e; }
+
+  .steps { margin: 0 0 14px; padding: 0; list-style: none; }
+  .steps li { display: flex; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; margin-bottom: 6px; background: #fff; font-size: 14px; line-height: 1.55; }
+  .steps .n { flex-shrink: 0; width: 24px; height: 24px; border-radius: 50%; background: var(--navy); color: #fff; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .steps b { display: block; color: #34495e; }
+  h4.sec { margin: 18px 0 8px; font-size: 15px; color: var(--navy); }
+  table.tb { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  table.tb th, table.tb td { border: 1px solid var(--line); padding: 7px 9px; vertical-align: top; text-align: left; line-height: 1.5; }
+  table.tb th { background: #f4f6f8; color: #47606f; font-weight: 700; white-space: nowrap; }
+  table.tb td.c { text-align: center; white-space: nowrap; }
+  tr.pass td { background: #f0faf4; }
+  .st { display: inline-block; font-weight: 700; font-size: 12.5px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+  .st.pass { background: #d5f0e0; color: #145a32; }
+  .st.fail { background: #f1f3f5; color: #74869a; }
+  .st.na { background: #fff; color: #a0aebb; border: 1px solid var(--line); }
+  .st.bad { background: #fde3e0; color: #a93226; }
+  ul.cks { margin: 5px 0 0; padding: 0; list-style: none; }
+  ul.cks li { font-size: 12.5px; color: #47606f; margin: 2px 0; padding-left: 18px; position: relative; }
+  ul.cks li::before { position: absolute; left: 0; font-weight: 700; }
+  ul.cks li.y::before { content: '✓'; color: #1e8449; }
+  ul.cks li.n::before { content: '✕'; color: #c0392b; }
+  ul.cks li.q::before { content: '?'; color: #b9770e; }
+  ul.cks li small { color: #8a99a8; }
+  .warns { background: #fff9e6; border: 1px solid #f5d97e; border-radius: 10px; padding: 10px 14px 10px 30px; margin: 12px 0; }
+  .warns li { font-size: 13.5px; margin: 4px 0; line-height: 1.6; }
   .result-empty { color: #6f8496; text-align: center; margin-top: 140px; }
   @media (max-width: 900px) { .hj-layout { flex-direction: column; } #hjForm { width: 100%; } }
 </style>
@@ -54,29 +92,26 @@
 
 <div class="container">
   <p class="page-intro">
-    조정대상지역 주택을 양도할 때 <b>1세대 주택수를 산정</b>해 <b>2주택 중과(+20%p)인지, 3주택 이상 중과(+30%p)인지</b>,
-    아니면 중과가 없는지 판정합니다. 비수도권 3억 이하·장기임대·상속주택은 주택수에서 제외되며,
-    중과 시 장기보유특별공제가 배제됩니다. (2026.5.10 조정지역 다주택 중과 부활)
+    조정대상지역 주택을 팔 때 <b>3주택 이상 중과(+30%p, 시행령 §167의3)</b>인지 <b>2주택 중과(+20%p, 시행령 §167의10)</b>인지,
+    아니면 중과 제외인지를 <b>조문의 호(號)별로</b> 판정합니다. 주택 수를 먼저 세어 3주택 판정기·2주택 판정기 중 맞는 쪽이 자동으로 적용됩니다.
+    <br>※ 장기임대주택·상속주택 등은 <b>주택 수에는 들어가지만</b> 그 주택을 팔 때 중과하지 않는 주택입니다. 주택 수에서 빠지는 것은 지방 3억 이하(1호)·소형신축 등(12호)뿐입니다.
   </p>
 
   <div class="hj-layout">
     <div class="panel" id="hjForm">
-      <div class="card">
-        <h4>양도하는 주택</h4>
-        <div id="targetFields"></div>
+      <div class="presets">
+        <span>예시 불러오기</span>
+        <button type="button" data-preset="three">3주택 일반</button>
+        <button type="button" data-preset="rental">임대 2채 + 일반 1채</button>
+        <button type="button" data-preset="inherit">2주택 · 상속주택</button>
+        <button type="button" data-preset="grace">5.9 이전 계약</button>
       </div>
-
-      <div class="card">
-        <h4>세대가 보유한 다른 주택 <span style="font-weight:400;color:#5f7180">(배우자·동일세대 합산)</span></h4>
-        <div id="others"></div>
-        <button class="add-btn" id="addBtn">＋ 주택 추가</button>
-      </div>
-
-      <button class="btn-primary" id="judgeBtn">중과 유형 판정하기</button>
+      <div id="formBody"></div>
+      <button class="btn-primary" id="judgeBtn">중과 여부 판정하기</button>
     </div>
 
     <div class="panel" id="hjResult">
-      <div class="result-empty" id="empty">주택을 입력하고 「중과 유형 판정하기」를 누르세요.</div>
+      <div class="result-empty" id="empty">주택을 입력하고 「중과 여부 판정하기」를 누르세요.</div>
       <div id="result" style="display:none"></div>
     </div>
   </div>
