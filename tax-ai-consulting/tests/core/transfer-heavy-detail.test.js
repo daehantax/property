@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  judgeTransferHeavyDetail as judge, rentalYearsRequired, rightTransferRate, evalRental, evalGrace, aptRentalDeadline, addMonths,
+  judgeTransferHeavyDetail as judge, rentalYearsRequired, rightTransferRate, evalCta, evalRental, evalGrace, aptRentalDeadline, addMonths,
 } from '../../src/core/transfer-heavy-detail.js';
 
 // 테스트용 주택 만들기 (기본: 서울 조정대상지역 일반 주택, 보유 2년 이상)
@@ -303,5 +303,62 @@ describe('§167의4 (주택+입주권·분양권 합 3 이상) · §167의11 (1�
   it('§167의4 ⑤: 배우자의 입주권도 차감 대상', () => {
     const r = run(T(), [H('본인2'), IN('배우자입주권', { owner: 'spouse' })], { marriage: { applies: true, date: '2024-03-01' } });
     expect(r.houseCount).toBe(2);
+  });
+});
+
+describe('5호 조특법 감면주택 (조문별 요건)', () => {
+  const C = (sp, over = {}) => H('감면', { special: 'ctaReduced', sp, ...over });
+  const ok = (h, sale = SALE) => evalCta(h, 'target', sale).ok;
+  it('§99의2: 2013.4.1~12.31 계약 + (6억 이하 또는 85㎡ 이하) + 확인 날인', () => {
+    const sp = { cta: 'a99_2', contractDate: '2013-06-10', acqPrice: 550_000_000, c1: true };
+    expect(ok(C(sp))).toBe(true);
+    expect(ok(C({ ...sp, acqPrice: 800_000_000, area: 84 }))).toBe(true);    // 가액 초과여도 면적 충족
+    expect(ok(C({ ...sp, acqPrice: 800_000_000, area: 110 }))).toBe(false);
+    expect(ok(C({ ...sp, contractDate: '2014-01-05' }, { acqDate: '2014-03-01' }))).toBe(false);
+    expect(ok(C({ ...sp, c1: false }))).toBe(false);
+  });
+  it('§98의2: 수도권 밖 + 2008.11.3~2010.12.31', () => {
+    const sp = { cta: 'a98_2', contractDate: '2009-05-01', c1: true };
+    expect(ok(C(sp, { zone: 'local' }))).toBe(true);
+    expect(ok(C(sp, { zone: 'capitalCity' }))).toBe(false);
+  });
+  it('§98의3: 서울 밖 + 과밀억제권역 면적 요건, 비거주자는 2009.3.16부터', () => {
+    const sp = { cta: 'a98_3', contractDate: '2009-02-20', outsideSeoul: true, c1: true, c2: true };
+    expect(ok(C(sp))).toBe(true);
+    expect(ok(C({ ...sp, nonResident: true }))).toBe(false);
+    expect(ok(C({ ...sp, outsideSeoul: false }))).toBe(false);
+  });
+  it('§98의7: 9억 이하 / §98의8: 6억·135㎡ 이하 + 5년 임대', () => {
+    expect(ok(C({ cta: 'a98_7', contractDate: '2012-10-10', acqPrice: 850_000_000, c1: true }))).toBe(true);
+    expect(ok(C({ cta: 'a98_7', contractDate: '2012-10-10', acqPrice: 950_000_000, c1: true }))).toBe(false);
+    const s8 = { cta: 'a98_8', contractDate: '2015-06-01', acqPrice: 500_000_000, area: 120, c1: true, c2: true };
+    expect(ok(C(s8))).toBe(true);
+    expect(ok(C({ ...s8, area: 140 }))).toBe(false);
+    expect(ok(C({ ...s8, c2: false }))).toBe(false);
+  });
+  it('§99: 국민주택은 1999.12.31까지 / §99의3: 서울 등은 2002.12.31까지', () => {
+    const s9 = { cta: 'a99', contractDate: '1999-10-01', c1: true, c2: true };
+    expect(ok(C(s9))).toBe(false);
+    expect(ok(C({ ...s9, national: true }))).toBe(true);
+    const s93 = { cta: 'a99_3', contractDate: '2003-03-01', c1: true, c2: true };
+    expect(ok(C(s93))).toBe(true);
+    expect(ok(C({ ...s93, seoul5: true }))).toBe(false);
+  });
+  it('§77: 사업인정고시일 2년 이전 취득', () => {
+    const sp = { cta: 'a77', noticeDate: '2024-06-01', c1: true };
+    expect(ok(C(sp, { acqDate: '2022-05-31' }))).toBe(true);
+    expect(ok(C(sp, { acqDate: '2023-01-01' }))).toBe(false);
+  });
+  it('3주택에서 §99의2 감면주택 양도 → 5호로 중과 제외, 요건 미입력이면 중과', () => {
+    const sp = { cta: 'a99_2', contractDate: '2013-06-10', acqPrice: 550_000_000, c1: true };
+    const r = run(T({ special: 'ctaReduced', sp }), [H('a'), H('b')]);
+    expect(r.isHeavy).toBe(false);
+    expect(r.exemptItems[0].no).toBe('5호');
+    expect(run(T({ special: 'ctaReduced', sp: { cta: 'a99_2' } }), [H('a'), H('b')]).isHeavy).toBe(true);
+  });
+  it('다른 주택이 감면주택이면 일반주택 판정(10호)에서 빠진다', () => {
+    const sp = { cta: 'a99_2', contractDate: '2013-06-10', acqPrice: 550_000_000, c1: true };
+    const r = run(T(), [H('감면1', { special: 'ctaReduced', sp }), H('감면2', { special: 'ctaReduced', sp })]);
+    expect(r.exemptItems[0].no).toBe('10호');
   });
 });

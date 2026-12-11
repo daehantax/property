@@ -12,7 +12,7 @@
  */
 
 import {
-  judgeTransferHeavyDetail, ZONES, ADJ_AREAS, KIND_LABEL, SPECIALS, RENTAL_TYPES, H12_TYPES, LAW_104_7,
+  judgeTransferHeavyDetail, ZONES, ADJ_AREAS, KIND_LABEL, SPECIALS, RENTAL_TYPES, H12_TYPES, CTA_TYPES, LAW_104_7,
 } from '../../core/transfer-heavy-detail.js';
 
 const $ = (id) => document.getElementById(id);
@@ -31,7 +31,7 @@ const koreanUnit = (n) => {
 };
 
 // ── 기본값·예시 ─────────────────────────────────────────────
-const newSp = () => ({ type: 'ga', sub: 'ga', registered: true, rent5: true, confirm: true });
+const newSp = () => ({ type: 'ga', sub: 'ga', cta: 'a99_2', registered: true, rent5: true, confirm: true });
 const newHouse = (over = {}) => ({
   label: '보유주택', owner: 'self', kind: 'house', units: 2, multiAsOne: false, presaleAcqDate: '',
   coInheritMinor: false, zone: 'capitalCity', price: 900_000_000, acqDate: '2019-06-01',
@@ -131,8 +131,27 @@ function specialFields(h, path) {
         ${sp.isApt ? fld('임대의무기간 종료(자동말소)일', date(`${p}.dutyEndDate`)) + deadlineFields(p) : ''}`);
     case 'employee':
       return box('장기사원용주택 (4호)', `${fld('무상제공 개시일', date(`${p}.startDate`))}${hint('사용자의 특수관계인이 아닌 종업원에게 10년 이상 무상 제공해야 합니다.')}`);
-    case 'ctaReduced':
-      return box('조특법 감면주택 (5호)', hint('조특법 §77, §98의2, §98의3, §98의5~§98의8, §99, §99의2, §99의3 감면 대상인지 확인하세요. (미분양주택·신축주택 취득자 감면 등)'));
+    case 'ctaReduced': {
+      const C = CTA_TYPES[sp.cta] || CTA_TYPES.a99_2;
+      const head = fld('감면 조문', sel(`${p}.cta`, opts(CTA_TYPES), true), 'full');
+      if (C.kind === 'public') {
+        return box('조특법 감면주택 (5호)', `${head}
+          ${fld('사업인정고시일', date(`${p}.noticeDate`))}
+          ${chk(`${p}.c1`, '공익사업 시행자에게 양도 / 정비구역 사업시행자에게 양도 / 수용 중 하나에 해당')}
+          ${hint('위의 「취득일」이 사업인정고시일보다 2년 이상 앞서야 합니다.')}`);
+      }
+      return box('조특법 감면주택 (5호)', `${head}
+        ${fld(C.selfBuilt ? '최초 매매계약·계약금 납부일 <small>(자기 건설은 사용승인일)</small>' : '최초 매매계약·계약금 납부일', date(`${p}.contractDate`))}
+        ${C.priceLimit ? fld(C.priceLabel, money(`${p}.acqPrice`)) : ''}
+        ${C.areaLimit ? fld('연면적·전용면적 (㎡)', num(`${p}.area`)) : ''}
+        ${C.toNational ? chk(`${p}.national`, '국민주택(전용 85㎡ 이하)임 — 기간이 1999.12.31까지로 연장', true) : ''}
+        ${C.toSeoul5 ? chk(`${p}.seoul5`, '서울·과천·분당·일산·평촌·산본·중동 소재 — 기간이 2002.12.31까지로 단축', true) : ''}
+        ${C.fromNonRes ? chk(`${p}.nonResident`, '비거주자임 — 기간이 2009.3.16부터', true) : ''}
+        ${C.outsideSeoul ? chk(`${p}.outsideSeoul`, '서울특별시 밖 소재') : ''}
+        ${chk(`${p}.c1`, C.confirm)}
+        ${C.extra ? chk(`${p}.c2`, C.extra) : ''}
+        ${C.nonCapital ? hint('위의 「권역」을 수도권 밖으로 선택해야 합니다.') : ''}`);
+    }
     case 'heritage':
       return box('국가유산주택 (6호)', hint('시행령 §155⑥1호의 지정·등록 문화유산 주택입니다.'));
     case 'inherit':
