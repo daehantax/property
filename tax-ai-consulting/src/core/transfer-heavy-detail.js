@@ -302,6 +302,82 @@ export function evalRental(h, role, saleDate) {
   return { ok: allPass(checks), ho: `2호 ${T.mok}${volOk && T.abolishedDeemed && abolished ? '·사목' : ''}`, title: `장기임대주택 ${T.label}`, checks, warnings, deadline };
 }
 
+/**
+ * 제5호 — 조세특례제한법에 따라 양도소득세가 감면되는 주택 (조문별 요건표)
+ *   from~to : 최초 매매계약·계약금 납부일(또는 취득일)이 들어가야 하는 기간
+ *   책 303~305쪽의 설명을 기본으로 하고, 책에 기간이 없는 §98의5~§98의8·§99의3은 조문 내용을 옮겼다.
+ */
+export const CTA_TYPES = {
+  a77: { art: '§77', label: '§77 — 공익사업용 토지 등 (수용·협의양도)', kind: 'public' },
+  a98_2: { art: '§98의2', label: '§98의2 — 지방 미분양주택 (2008.11.3~2010.12.31 취득)', from: '2008-11-03', to: '2010-12-31', nonCapital: true,
+    confirm: '사업주체와 최초로 매매계약을 맺은 미분양주택 (계약서에 시장·군수·구청장의 미분양주택 확인 날인)' },
+  a98_3: { art: '§98의3', label: '§98의3 — 서울 밖 미분양주택 (2009.2.12~2010.2.11 계약)', from: '2009-02-12', to: '2010-02-11', fromNonRes: '2009-03-16', outsideSeoul: true,
+    confirm: '사업주체등과 최초로 매매계약을 맺은 미분양주택·신축주택 (미분양주택 확인 날인)',
+    extra: '수도권 과밀억제권역 안이면 대지 660㎡ 이하·주택 연면적 149㎡ 이하 (과밀억제권역 밖이면 면적 제한 없음)' },
+  a98_5: { art: '§98의5', label: '§98의5 — 수도권 밖 미분양주택 (2010.5.14~2011.4.30 계약)', from: '2010-05-14', to: '2011-04-30', nonCapital: true,
+    confirm: '2010.2.11 현재 미분양주택을 사업주체등과 최초로 매매계약 (미분양주택 확인 날인)' },
+  a98_6: { art: '§98의6', label: '§98의6 — 준공 후 미분양주택 (2011.12.31까지 계약)', from: '2011-03-29', to: '2011-12-31', priceLimit: 600_000_000, priceLabel: '취득 당시 기준시가', areaLimit: 149,
+    confirm: '준공 후 미분양주택으로서 ① 사업주체등이 2년 이상 임대한 주택을 최초 매매계약으로 취득했거나 ② 최초 매매계약으로 취득해 5년 이상 임대한 주택 (확인 날인)' },
+  a98_7: { art: '§98의7', label: '§98의7 — 미분양주택 (2012.9.24~2012.12.31 계약, 9억 이하)', from: '2012-09-24', to: '2012-12-31', priceLimit: 900_000_000, priceLabel: '취득가액',
+    confirm: '2012.9.24 현재 미분양주택을 사업주체등과 최초로 매매계약 (미분양주택 확인 날인)' },
+  a98_8: { art: '§98의8', label: '§98의8 — 준공 후 미분양주택 (2015년 계약, 6억·135㎡ 이하, 5년 임대)', from: '2015-01-01', to: '2015-12-31', priceLimit: 600_000_000, priceLabel: '취득가액', areaLimit: 135,
+    confirm: '2014.12.31 현재 준공 후 미분양주택을 사업주체등과 최초로 매매계약 (준공 후 미분양주택 확인 날인)',
+    extra: '취득 후 임대사업자 등록을 하고 5년 이상 임대했음' },
+  a99: { art: '§99', label: '§99 — 신축주택 (1998.5.22~1999.6.30, 국민주택은 ~1999.12.31)', from: '1998-05-22', to: '1999-06-30', toNational: '1999-12-31', selfBuilt: true,
+    confirm: '자기가 건설한 신축주택(주택조합·정비조합 조합원 포함)이거나 주택건설사업자와 최초로 매매계약을 맺고 계약금을 납부한 신축주택',
+    extra: '고급주택(당시 기준)에 해당하지 않음' },
+  a99_2: { art: '§99의2', label: '§99의2 — 신축·미분양·1세대1주택자의 주택 (2013.4.1~2013.12.31 계약)', from: '2013-04-01', to: '2013-12-31', priceLimit: 600_000_000, priceLabel: '취득가액', areaLimit: 85, priceOrArea: true,
+    confirm: '신축주택·미분양주택 또는 1세대1주택자의 주택을 최초로 매매계약 (시장·군수·구청장의 감면대상주택 확인 날인)' },
+  a99_3: { art: '§99의3', label: '§99의3 — 신축주택 (2001.5.23~2003.6.30, 서울·과천·5대 신도시는 ~2002.12.31)', from: '2001-05-23', to: '2003-06-30', toSeoul5: '2002-12-31', selfBuilt: true,
+    confirm: '자기가 건설한 신축주택(주택조합·정비조합 조합원 포함)이거나 주택건설사업자와 최초로 매매계약을 맺고 계약금을 납부한 신축주택',
+    extra: '고가주택(당시 기준 고급주택)에 해당하지 않음' },
+};
+
+/** 제5호(조특법 감면주택) 요건 판정 */
+export function evalCta(h, role, saleDate) {
+  const sp = h.sp || {};
+  const C = CTA_TYPES[sp.cta] || CTA_TYPES.a99_2;
+  const zone = ZONES[h.zone] || ZONES.capitalCity;
+  const checks = [];
+  const warnings = [];
+  if (C.kind === 'public') {
+    // §77: 사업인정고시일부터 소급하여 2년 이전에 취득한 주택을 공익사업 시행자 등에게 양도 (책 303쪽)
+    const lim = isDate(sp.noticeDate) ? addYears(sp.noticeDate, -2) : null;
+    checks.push(ck('사업인정고시일부터 소급하여 2년 이전에 취득', lim && isDate(h.acqDate) ? h.acqDate <= lim : null, `사업인정고시일 ${dot(sp.noticeDate)}${lim ? ` → ${dot(lim)} 이전 취득 필요` : ''} · 취득일 ${dot(h.acqDate)}`));
+    checks.push(ck('공익사업 시행자에게 양도 / 정비구역 토지등을 사업시행자에게 양도 / 토지보상법 등에 따른 수용 중 하나', !!sp.c1));
+    if (role === 'target') {
+      checks.push(ck('2026.12.31 이전 양도 (감면 적용기한)', isDate(saleDate) ? (saleDate <= '2026-12-31' ? true : null) : null,
+        isDate(saleDate) && saleDate > '2026-12-31' ? '2027년 이후 양도 — 적용기한 연장 여부를 조문에서 확인해야 함' : `양도일 ${dot(saleDate)}`));
+    }
+    warnings.push(`${h.label}: §77 감면은 수용·협의양도되는 그 주택에 적용됩니다. 사업인정고시일 전에 협의 양도한 경우 등 세부 요건은 조문을 확인하세요.`);
+  } else {
+    let to = C.to;
+    if (C.toNational && sp.national) to = C.toNational;
+    if (C.toSeoul5 && sp.seoul5) to = C.toSeoul5;
+    const from = C.fromNonRes && sp.nonResident ? C.fromNonRes : C.from;
+    const inWin = (d) => isDate(d) && d >= from && d <= to;
+    const any = isDate(sp.contractDate) || isDate(h.acqDate);
+    checks.push(ck(`${dot(from)}~${dot(to)} 기간 중 ${C.selfBuilt ? '최초 매매계약·계약금 납부 (자기 건설은 사용승인·사용검사)' : '최초 매매계약·계약금 납부 또는 취득'}`,
+      any ? (inWin(sp.contractDate) || (!C.selfBuilt && inWin(h.acqDate))) : null, `계약일 ${dot(sp.contractDate)} · 취득일 ${dot(h.acqDate)}`));
+    if (C.nonCapital) checks.push(ck('수도권 밖 소재', !zone.capital));
+    if (C.outsideSeoul) checks.push(ck('서울특별시 밖 소재', !!sp.outsideSeoul));
+    const price = Number(sp.acqPrice) || 0;
+    const area = Number(sp.area) || 0;
+    if (C.priceOrArea) {
+      const pOk = price > 0 && price <= C.priceLimit;
+      const aOk = area > 0 && area <= C.areaLimit;
+      checks.push(ck(`${C.priceLabel} ${eok(C.priceLimit)} 이하 또는 연면적(공동주택은 전용면적) ${C.areaLimit}㎡ 이하 — 둘 중 하나`, price > 0 || area > 0 ? (pOk || aOk) : null, `${won(price)} · ${area}㎡`));
+    } else {
+      if (C.priceLimit) checks.push(ck(`${C.priceLabel} ${eok(C.priceLimit)} 이하`, price > 0 ? price <= C.priceLimit : null, won(price)));
+      if (C.areaLimit) checks.push(ck(`주택 연면적(공동주택은 전용면적) ${C.areaLimit}㎡ 이하`, area > 0 ? area <= C.areaLimit : null, `${area}㎡`));
+    }
+    checks.push(ck(C.confirm, !!sp.c1));
+    if (C.extra) checks.push(ck(C.extra, !!sp.c2));
+    warnings.push(`${h.label}: 조특법 ${C.art} 감면주택은 감면(과세특례) 기간이 지난 뒤 양도해도 「감면되는 주택」이면 중과 제외 대상입니다. 매매계약서의 확인 날인 등 증빙을 갖추고, 세부 요건은 조특법 ${C.art}와 시행령을 확인하세요.`);
+  }
+  return { ok: allPass(checks), ho: `5호 (조특법 ${C.art})`, title: `조특법 감면주택 ${C.label}`, checks, warnings };
+}
+
 /** 제12호(주택 수에도 넣지 않는 주택) 요건 판정 */
 export function evalH12(h) {
   const sp = h.sp || {};
@@ -354,6 +430,7 @@ export function evalSpecial(h, role, saleDate) {
   let r;
   if (key === 'rental') r = evalRental(h, role, saleDate);
   else if (key === 'h12') r = evalH12(h);
+  else if (key === 'ctaReduced') r = evalCta(h, role, saleDate);
   else {
     const checks = [];
     const warnings = [];
@@ -371,8 +448,6 @@ export function evalSpecial(h, role, saleDate) {
       checks.push(ck('종업원(특수관계인 제외)에게 무상 제공하는 사용자 소유 주택', sp.confirm !== false));
       const ok10 = heldYears(sp.startDate, saleDate, 10);
       checks.push(ck('무상제공기간 10년 이상', lenient ? true : (isDate(sp.startDate) ? ok10 : null), lenient && !ok10 ? '미충족이어도 인정(④항) — 사후 미충족 시 추징(⑤항)' : `무상제공 개시일 ${dot(sp.startDate)}`));
-    } else if (key === 'ctaReduced') {
-      checks.push(ck('조특법 §77, §98의2, §98의3, §98의5~§98의8, §99, §99의2, §99의3 감면 대상 주택', sp.confirm !== false));
     } else if (key === 'heritage') {
       checks.push(ck('§155⑥1호 국가유산주택 (지정·등록 문화유산 등)', sp.confirm !== false));
     } else if (key === 'inherit') {
