@@ -159,15 +159,15 @@ function specialFields(h, path) {
         ${hint('위의 「취득일」로 취득 시기 요건을 판정합니다.')}`);
     }
     case 'relocate':
-      return box('취학·근무 등 사유 취득 주택 (§167의10 ①3호)', `
+      return box('취학·근무 등 사유 취득 주택 (§167의10 ①3호 · §167의11 ①4호)', `
         ${fld('취득 당시 기준시가', money(`${p}.acqPrice`))}
         ${fld('사유 해소일 <small>(계속 중이면 비움)</small>', date(`${p}.reasonEndDate`))}
         ${chk(`${p}.lived1y`, '취득 후 1년 이상 거주했음')}
         ${hint('학교·직장·요양지와 같은 시·군의 주택이어야 하고, 3주택 이상에서는 인정되지 않습니다.')}`);
     case 'nonCapital155':
-      return box('§155⑧ 수도권 밖 주택 (§167의10 ①4호)', hint('취학·근무상 형편·질병 요양 등 부득이한 사유로 취득한 수도권 밖 주택입니다. 권역을 수도권 밖으로 선택하세요.'));
+      return box('§155⑧ 수도권 밖 주택 (§167의10 ①4호 · §167의11 ①5호)', hint('취학·근무상 형편·질병 요양 등 부득이한 사유로 취득한 수도권 밖 주택입니다. 권역을 수도권 밖으로 선택하세요.'));
     case 'lawsuit':
-      return box('소유권 소송 주택 (§167의10 ①7호)', `${fld('확정판결일 <small>(소송 진행 중이면 비움)</small>', date(`${p}.judgmentDate`))}`);
+      return box('소유권 소송 주택 (§167의10 ①7호 · §167의11 ①8호)', `${fld('확정판결일 <small>(소송 진행 중이면 비움)</small>', date(`${p}.judgmentDate`))}`);
     default: return '';
   }
 }
@@ -182,7 +182,7 @@ function houseFields(h, path, isTarget) {
     ${h.kind === 'presale' ? fld('분양권 취득일 <small>(2021.1.1 이후분만 산입)</small>', date(`${path}.presaleAcqDate`), 'full') : ''}
     ${isTarget ? fld('조정대상지역 여부 <small>(양도일 현재)</small>', sel(`${path}.adjArea`, opts(ADJ_AREAS)), 'full') : ''}
     ${fld('권역 <small>(3억 이하 제외·임대 가액 한도 판정)</small>', sel(`${path}.zone`, opts(ZONES)), 'full')}
-    ${fld('양도 당시 기준시가 <small>(주택+토지)</small>', money(`${path}.price`))}
+    ${fld(h.kind === 'inway' ? '종전 주택의 가격 <small>(관리처분계획상)</small>' : h.kind === 'presale' ? '분양권 공급가격 <small>(선택품목 제외)</small>' : '양도 당시 기준시가 <small>(주택+토지)</small>', money(`${path}.price`))}
     ${fld('취득일', date(`${path}.acqDate`))}
     ${fld('중과 제외 사유', sel(`${path}.special`, specials, true), 'full')}
   </div>
@@ -230,9 +230,9 @@ function render() {
     </div>
 
     <div class="card">
-      <h4>④ 혼인 합가 특례 (§167의3 ⑨)</h4>
-      ${chk('marriage.applies', '각자 주택을 가진 두 사람이 혼인해서 다주택이 되었음 (혼인일부터 5년 이내 양도 시 배우자 주택 수 차감)', true)}
-      ${state.marriage.applies ? `<div class="grid2">${fld('혼인일', date('marriage.date'))}${fld('혼인 후 새 주택 취득일 <small>(없으면 비움)</small>', date('marriage.newAcqDate'))}${hint('배우자가 혼인 전부터 가진 주택은 위 ③에서 「소유자」를 배우자로 지정하세요.')}</div>` : ''}
+      <h4>④ 혼인 합가 특례 (§167의3 ⑨ · §167의4 ⑤)</h4>
+      ${chk('marriage.applies', '각자 주택(입주권·분양권 포함)을 가진 두 사람이 혼인해서 <b>3 이상</b>이 되었음 (혼인일부터 5년 이내 양도 시 배우자 보유분 차감)', true)}
+      ${state.marriage.applies ? `<div class="grid2">${fld('혼인일', date('marriage.date'))}${fld('혼인 후 새 주택·입주권·분양권 취득일 <small>(없으면 비움)</small>', date('marriage.newAcqDate'))}${hint('배우자가 혼인 전부터 가진 주택은 위 ③에서 「소유자」를 배우자로 지정하세요.')}</div>` : ''}
     </div>`;
 }
 
@@ -264,9 +264,9 @@ const ST = { pass: ['pass', '해당 ○'], fail: ['fail', '미해당'], na: ['na
 function judge() {
   const r = judgeTransferHeavyDetail(state);
   const idx = r.isHeavy ? (r.surcharge === 0.3 ? 2 : 1) : (r.applicable === 'three' ? 2 : r.applicable === 'two' ? 1 : 0);
-  const legend = [['1주택 이하·비조정', '중과 없음'], ['2주택 판정기', '§167의10 · +20%p'], ['3주택 판정기', '§167의3 · +30%p']]
+  const legend = [['1주택 이하·비조정', '중과 없음'], ['2주택 판정기', '§167의10·§167의11 · +20%p'], ['3주택 판정기', '§167의3·§167의4 · +30%p']]
     .map(([b, t], i) => `<div class="${i === idx ? 'on' : ''}"><b>${b}</b>${t}</div>`).join('');
-  const prefix = r.applicable === 'three' ? '§167의3 ①' : '§167의10 ①';
+  const prefix = r.prefix || '';
 
   const houseRows = r.houses.map((x) => `<tr>
       <td><b>${esc(x.h.label)}</b>${x.role === 'target' ? ' <span class="st bad">양도</span>' : ''}<br><small>${esc(KIND_LABEL[x.h.kind])}</small></td>

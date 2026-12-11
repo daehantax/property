@@ -2,6 +2,7 @@
  * 양도소득세 다주택 중과 상세 판정기
  *   - 3주택 이상: 소득세법 시행령 §167의3 (기본세율 +30%p)
  *   - 2주택    : 소득세법 시행령 §167의10 (기본세율 +20%p)
+ *   - 조합원입주권·분양권이 수에 포함되면 §167의4(합 3 이상) · §167의11(1주택+권리 1개)
  * 기준 조문: 2026.12.1. 개정분까지 반영된 시행령 원문 (호 번호는 조문 그대로 사용)
  *
  * ─ 판정 순서 (국세청 「2026 주택과 세금」 책 294쪽의 4단계와 같다) ─────────────
@@ -101,9 +102,9 @@ export const SPECIALS = {
   foreclosure: { label: '저당권 실행·대물변제 취득 — 3년 이내 (8호)', ho: '8호' },
   daycare: { label: '장기어린이집 — 5년 이상 사용 (8호의2)', ho: '8호의2' },
   h12: { label: '소형신축·준공후미분양·인구감소(관심)지역 주택 (12호) — 주택 수 제외', ho: '12호' },
-  relocate: { label: '[2주택 전용] 취학·근무·질병 사유로 취득한 다른 시·군 주택 (§167의10 ①3호)', ho: '3호', only2: true },
-  nonCapital155: { label: '[2주택 전용] §155⑧ 수도권 밖 주택 (§167의10 ①4호)', ho: '4호', only2: true },
-  lawsuit: { label: '[2주택 전용] 소유권 소송 중이거나 판결로 취득 — 3년 이내 (§167의10 ①7호)', ho: '7호', only2: true },
+  relocate: { label: '[2주택 전용] 취학·근무·질병 사유로 취득한 다른 시·군 주택 (§167의10 ①3호·§167의11 ①4호)', ho: '3호', only2: true },
+  nonCapital155: { label: '[2주택 전용] §155⑧ 수도권 밖 주택 (§167의10 ①4호·§167의11 ①5호)', ho: '4호', only2: true },
+  lawsuit: { label: '[2주택 전용] 소유권 소송 중이거나 판결로 취득 — 3년 이내 (§167의10 ①7호·§167의11 ①8호)', ho: '7호', only2: true },
 };
 
 /** 장기임대주택(①2호) 목별 요건표 */
@@ -176,7 +177,12 @@ export function aptRentalDeadline(sp = {}) {
   return { date: cands[0].date, why: cands[0].why, expropriated: !!sp.expropriated };
 }
 
-/** 민특법 개정(2020.8.18)으로 장기일반민간임대 의무기간이 8년 → 10년. 그 전에 등록 신청한 주택은 종전 8년 */
+/**
+ * 장기일반민간임대(마목·바목) 임대기간 8년 → 10년 경계일.
+ * 근거: 소득세법 시행령 부칙(2020.10.7. 개정) 제5조 — 「2020년 8월 18일 전에」 민특법 §5에 따라 등록을 신청
+ *       (임대주택 추가를 위한 등록사항 변경 신고 포함)한 민간임대주택은 종전 규정(8년)에 따른다.
+ *       같은 부칙 제4조② — 2020.8.18 이후 등록 신청분은 개정규정(10년) 적용.
+ */
 export const LONG_RENTAL_10Y_FROM = '2020-08-18';
 /**
  * 목별 필요 임대기간(년). 마목·바목은 등록일이 2020.8.17 이전이면 8년, 이후(또는 등록일 미입력)면 10년.
@@ -271,7 +277,7 @@ export function evalRental(h, role, saleDate) {
   }
   if (T.oldYears) {
     warnings.push(isDate(sp.regDate)
-      ? `${h.label}: ${T.mok} 임대기간을 ${years}년으로 판정했습니다 (등록일 ${dot(sp.regDate)} — 2020.8.17 이전 등록 신청분은 종전 8년, 2020.8.18 이후는 10년. 2020.10.7 개정 시행령 부칙).`
+      ? `${h.label}: ${T.mok} 임대기간을 ${years}년으로 판정했습니다 (등록일 ${dot(sp.regDate)} — 2020.8.18 전 등록 신청분은 종전 8년, 2020.8.18 이후는 10년. 임대주택 추가를 위한 변경 신고일 포함 — 2020.10.7 개정 시행령 부칙 §4②·§5).`
       : `${h.label}: ${T.mok}은 등록일에 따라 임대기간이 8년(2020.8.17 이전 등록) 또는 10년입니다. 등록일을 입력하지 않아 10년으로 판정했습니다.`);
   }
   if (sp.type === 'ga') warnings.push(`${h.label}: 가목의 기준시가 6억(3억) 요건은 2011.10.13 이전 등록분은 「취득 당시」 기준입니다 (책 300쪽).`);
@@ -460,7 +466,7 @@ export function judgeTransferHeavyDetail(input) {
   const warnings = [];
   const steps = [];
   const area = ADJ_AREAS[target.adjArea] || ADJ_AREAS.none;
-  const lawRef = ['소득세법 §104⑦(다주택 중과세율)', '소득세법 §104①(분양권·입주권·단기 양도 세율)', '소득세법 §95②(장기보유특별공제 배제)', '소득세법 시행령 §167의3(3주택 이상)', '소득세법 시행령 §167의10(2주택)', '국세청 「2026 주택과 세금」 책 292~317쪽'];
+  const lawRef = ['소득세법 §104⑦(다주택 중과세율)', '소득세법 §104①(분양권·입주권·단기 양도 세율)', '소득세법 §95②(장기보유특별공제 배제)', '소득세법 시행령 §167의3(3주택 이상)·§167의4(주택+입주권·분양권 3 이상)', '소득세법 시행령 §167의10(2주택)·§167의11(1주택+입주권·분양권)', '국세청 「2026 주택과 세금」 책 292~317쪽'];
 
   // ── 주택별 판정: 주택 수 산입 여부 + 중과 제외 사유 ──────────────────────
   const houses = all.map((h) => {
@@ -497,9 +503,11 @@ export function judgeTransferHeavyDetail(input) {
     const dl = isDate(m.date) ? addYears(m.date, 5) : null;
     const within = dl && isDate(saleDate) && saleDate <= dl;
     const newAcqBlocks = isDate(m.newAcqDate) && isDate(saleDate) && m.newAcqDate <= saleDate;
-    if (within && !newAcqBlocks) {
+    if (rawCount < 3) {
+      marriageNote = '혼인 합가 특례(§167의3⑨·§167의4⑤) 미적용: 혼인으로 주택(입주권·분양권 포함) 수가 3 이상이 된 경우에만 차감합니다. 2주택은 §167의10 ①15호(§155⑤ 혼인 합가 비과세 요건 충족)로 판단하세요.';
+    } else if (within && !newAcqBlocks) {
       marriageDeduct = houses.filter((x) => x.counted && x.h.owner === 'spouse').reduce((s, x) => s + x.units, 0);
-      marriageNote = `혼인 합가 특례(⑨항): 혼인일 ${dot(m.date)}부터 5년 이내 양도 → 배우자 보유 ${marriageDeduct}주택을 차감`;
+      marriageNote = `혼인 합가 특례(§167의3⑨·§167의4⑤): 혼인일 ${dot(m.date)}부터 5년 이내 양도 → 배우자 보유 ${marriageDeduct}주택을 차감`;
     } else {
       marriageNote = `혼인 합가 특례(⑨항) 미적용: ${!within ? `혼인일부터 5년(${dot(dl)}) 경과 또는 혼인일 미입력` : `혼인 후 새 주택 취득(${dot(m.newAcqDate)}) 이후의 양도`}`;
     }
@@ -544,11 +552,18 @@ export function judgeTransferHeavyDetail(input) {
     return { ...base, applicable: 'none', summary: '중과 주택 수 기준 1주택 — 중과 없음 (1세대1주택 비과세는 별도 판정)' };
   }
 
+  // 조문 선택 — 법 §104⑦ 각 호와 1:1 대응
+  //   a10 = §167의10 (주택만 2채, 법 1호)      a11 = §167의11 (1주택 + 입주권·분양권 1개, 법 2호)
+  //   a3  = §167의3  (주택만 3채 이상, 법 3호)  a4  = §167의4  (주택 + 입주권·분양권 합 3 이상, 법 4호)
   const three = houseCount >= 3;
-  const article = three
-    ? (hasRights ? '시행령 §167의3 · §167의4(주택+입주권·분양권 합 3 이상)' : '시행령 §167의3 (1세대 3주택 이상)')
-    : (hasRights ? '시행령 §167의10 · §167의11(1주택+입주권·분양권)' : '시행령 §167의10 (1세대 2주택)');
-  if (hasRights) warnings.push(`조합원입주권·분양권이 주택 수에 포함되어 ${three ? '§167의4' : '§167의11'}가 적용됩니다. 이 판정기는 ${three ? '§167의3' : '§167의10'}의 제외 사유를 준용해 판정하므로, 입주권·분양권 고유의 특례(예: 1주택+1입주권 일시적 보유)는 조문을 따로 확인하세요.`);
+  const mode = three ? (hasRights ? 'a4' : 'a3') : (hasRights ? 'a11' : 'a10');
+  const MODES = {
+    a3: { lawHo: '3호', prefix: '§167의3 ①', article: '시행령 §167의3 (1세대 3주택 이상)' },
+    a4: { lawHo: '4호', prefix: '§167의4 ③', article: '시행령 §167의4 (주택 + 조합원입주권·분양권 합 3 이상)' },
+    a10: { lawHo: '1호', prefix: '§167의10 ①', article: '시행령 §167의10 (1세대 2주택)' },
+    a11: { lawHo: '2호', prefix: '§167의11 ①', article: '시행령 §167의11 (1주택 + 조합원입주권 또는 분양권 1개)' },
+  };
+  const { lawHo, prefix, article } = MODES[mode];
 
   // ── 3단계: 양도주택이 각 호에 해당하는가 ─────────────────────────────
   const T = houses[0];
@@ -559,25 +574,45 @@ export function judgeTransferHeavyDetail(input) {
     if (sp?.key === key) push(no, title, sp.ok ? 'pass' : 'fail', sp.ok ? `${sp.ho} 요건 충족` : `${sp.ho} 요건 미충족`, sp.checks);
     else push(no, title, 'na', '입력 안 함');
   };
-
-  // 제1호
-  push('1호', '수도권·광역시·세종(동 지역) 외 지역의 기준시가 3억원 이하 주택 — 주택 수에도 미산입', T.ho1 ? 'pass' : 'fail',
+  // 여러 조문에 공통으로 나오는 호 (호 번호만 조문마다 다르다)
+  const LOW3 = '수도권·광역시·세종(동 지역) 외 지역의 기준시가 3억원 이하 주택 — 주택 수에도 미산입';
+  const itemLow = (no, title = LOW3) => push(no, title, T.ho1 ? 'pass' : 'fail',
     T.ho1 ? T.countReason : `${(ZONES[target.zone] || ZONES.capitalCity).label} · 기준시가 ${won(target.price)} → 미해당`);
+  const itemCombined = (no) => {   // §167의3 ①2호~8호·8호의2 를 한 호로 인용하는 조문용
+    const in2 = sp && !sp.only2 && sp.key !== 'h12';
+    push(no, '§167의3 ①2호~8호·8호의2 주택 (장기임대·감면임대·사원용·조특법 감면·국가유산·상속 5년·저당권 3년·어린이집)',
+      in2 ? (sp.ok ? 'pass' : 'fail') : 'na', in2 ? `§167의3 ①${sp.ho} ${sp.ok ? '요건 충족' : '요건 미충족'}` : '입력 안 함', in2 ? sp.checks : []);
+  };
+  const itemPreNotice = (no) => push(no, '조정대상지역 공고일 이전에 매매계약 체결·계약금 수령 (증빙서류)', target.preNoticeContract ? 'pass' : 'na', target.preNoticeContract ? '입력: 해당' : '입력 안 함');
+  const grace = evalGrace(target, saleDate);
+  const itemGrace = (no) => push(no, '보유 2년 이상 + 2026.5.9까지 양도 또는 경과규정(토지거래허가·계약일 기준 4~6개월)', grace.ok ? 'pass' : 'fail', grace.ok ? `${grace.ho.replace('12호의2 ', '')} 충족` : '경과규정 미충족', grace.checks);
+  const itemOneHouse = (no, basis) => push(no, `${basis}에 따라 1세대1주택으로 보아 §154①(비과세) 요건을 모두 충족하는 주택`, target.oneHouseSpecial ? 'pass' : 'na', target.oneHouseSpecial ? '입력: 해당 (비과세 요건은 「1세대1주택 비과세」·「재건축·재개발」 판정기로 확인)' : '입력 안 함');
+  const itemSmall = (no) => {
+    const p = Number(target.price) || 0;
+    const small = p > 0 && p <= TWO_HOUSE_SMALL_PRICE;
+    const zoneBlock = !!target.inRedevZone && !target.sellToImprover;
+    push(no, '양도 당시 기준시가 1억원 이하 주택 (정비구역·사업시행구역 소재 주택은 제외)', small && !zoneBlock ? 'pass' : 'fail',
+      !small ? `기준시가 ${won(p)} → 1억원 초과` : zoneBlock ? '1억원 이하이나 정비구역·소규모주택정비 사업시행구역 소재 → 제외' : `기준시가 ${won(p)}${target.inRedevZone ? ' · 주거환경개선사업 시행자에게 양도' : ''}`);
+  };
+  const RELOC = '취학·근무상 형편·질병 요양 등 사유로 다른 시·군에 취득한 주택 (취득 당시 3억 이하, 1년 이상 거주, 사유 해소 후 3년 이내)';
+  const LAWSUIT = '소유권 소송이 진행 중이거나 소송 결과로 취득한 주택 (확정판결일부터 3년 이내)';
 
-  // 「일반주택」(3주택 10호 / 2주택 10호) 계산: 제외 사유가 인정되는 주택을 빼고 1개만 남는가
+  // 「일반주택」: 제외 사유가 인정되는 주택을 빼고 「주택」이 1개만 남는가
+  //   §167의3 ①10호 · §167의4 ③4호 · §167의10 ①10호. 조합원입주권·분양권은 주택이 아니므로 세지 않는다.
+  const isRight = (x) => x.h.kind === 'inway' || x.h.kind === 'presale';
   const exemptForGeneral = (x) => {
     const s = x.special;
     if (!s || !s.ok || s.key === 'h12') return false;
     return three ? !s.only2 : true;
   };
-  const generalPool = houses.filter((x) => x.counted && !spouseOut(x) && !exemptForGeneral(x));
+  const generalPool = houses.filter((x) => x.counted && !isRight(x) && !spouseOut(x) && !exemptForGeneral(x));
   const generalUnits = generalPool.reduce((s, x) => s + x.units, 0);
   const isGeneral = generalUnits === 1 && generalPool[0] === T;
+  const itemGeneral = (no, range) => push(no, `일반주택 — ${range} 주택을 빼면 1개의 주택만 소유`, isGeneral ? 'pass' : 'fail',
+    isGeneral ? `제외 주택${hasRights ? '과 조합원입주권·분양권' : ''}을 빼면 이 주택이 유일한 일반주택` : `제외 주택을 빼고 남는 일반주택이 ${generalUnits}개 (${generalPool.map((x) => x.h.label).join(', ') || '없음'})`);
 
-  const grace = evalGrace(target, saleDate);
-  const graceStatus = grace.ok ? 'pass' : 'fail';
-
-  if (three) {
+  if (mode === 'a3') {
+    itemLow('1호');
     spItem('rental', '2호', '장기임대주택 (가~자목)');
     spItem('reducedRental', '3호', '조특법 §97·§97의2·§98 감면대상 장기임대주택 (5년 이상 임대 국민주택)');
     spItem('employee', '4호', '장기사원용주택 (종업원 무상제공 10년 이상)');
@@ -586,38 +621,51 @@ export function judgeTransferHeavyDetail(input) {
     spItem('inherit', '7호', '상속주택 (§155②, 상속일부터 5년 이내)');
     spItem('foreclosure', '8호', '저당권 실행·대물변제로 취득한 주택 (취득일부터 3년 이내)');
     spItem('daycare', '8호의2', '장기어린이집 (5년 이상 사용, 미사용 후 6개월 이내)');
-    push('10호', '일반주택 — 제1호~제8호·제8호의2 주택을 빼면 1개의 주택만 소유', isGeneral ? 'pass' : 'fail',
-      isGeneral ? '다른 주택이 모두 장기임대주택 등 제외 주택 → 이 주택이 유일한 일반주택' : `제외 주택을 빼고 남는 일반주택이 ${generalUnits}개 (${generalPool.map((x) => x.h.label).join(', ') || '없음'})`);
-    push('11호', '조정대상지역 공고일 이전에 매매계약 체결·계약금 수령 (증빙서류)', target.preNoticeContract ? 'pass' : 'na', target.preNoticeContract ? '입력: 해당' : '입력 안 함');
+    itemGeneral('10호', '제1호~제8호·제8호의2');
+    itemPreNotice('11호');
     spItem('h12', '12호', '소형 신축주택·준공 후 미분양·인구감소(관심)지역 주택 — 주택 수에도 미산입');
-    push('12호의2', '보유 2년 이상 + 2026.5.9까지 양도 또는 경과규정(토지거래허가·계약일 기준 4~6개월)', graceStatus, grace.ok ? `${grace.ho} 충족` : '경과규정 미충족', grace.checks);
-    push('13호', '§155·조특법에 따라 1세대1주택으로 보아 §154①(비과세) 요건을 모두 충족하는 주택 (일시적 2주택 등)', target.oneHouseSpecial ? 'pass' : 'na', target.oneHouseSpecial ? '입력: 해당 (비과세 요건은 「1세대1주택 비과세」 판정기로 확인)' : '입력 안 함');
-    if (sp?.only2) warnings.push(`${T.label}: 「${SPECIALS[sp.key].label}」은 2주택(§167의10)에서만 인정되는 사유입니다. 3주택 이상에서는 중과 제외 사유가 아닙니다.`);
-  } else {
-    const in2 = sp && !sp.only2 && sp.key !== 'h12';
-    push('2호', '§167의3 ①2호~8호·8호의2 주택 (장기임대·감면임대·사원용·조특법 감면·국가유산·상속 5년·저당권 3년·어린이집)',
-      in2 ? (sp.ok ? 'pass' : 'fail') : 'na', in2 ? `§167의3 ①${sp.ho} ${sp.ok ? '요건 충족' : '요건 미충족'}` : '입력 안 함', in2 ? sp.checks : []);
-    spItem('relocate', '3호', '취학·근무상 형편·질병 요양 등 사유로 다른 시·군에 취득한 주택 (취득 당시 3억 이하, 1년 이상 거주, 사유 해소 후 3년 이내)');
+    itemGrace('12호의2');
+    itemOneHouse('13호', '§155·조특법');
+  } else if (mode === 'a4') {
+    itemLow('1호', '제2항의 주택 — 지방 3억원 이하 주택 · §167의3 ①12호 주택 (수 계산에도 미산입)');
+    itemCombined('2호');
+    itemGeneral('4호', '제1호·제2호');
+    itemPreNotice('5호');
+    spItem('h12', '6호', '§167의3 ①12호 주택 (소형 신축·준공 후 미분양·인구감소지역)');
+    itemGrace('6호의2');
+    itemOneHouse('7호', '§155·§156의2·§156의3·조특법');
+  } else if (mode === 'a10') {
+    itemLow('1호');
+    itemCombined('2호');
+    spItem('relocate', '3호', RELOC);
     spItem('nonCapital155', '4호', '§155⑧에 따른 수도권 밖 소재 주택');
-    spItem('lawsuit', '7호', '소유권 소송이 진행 중이거나 소송 결과로 취득한 주택 (확정판결일부터 3년 이내)');
-    const p = Number(target.price) || 0;
-    const small = p > 0 && p <= TWO_HOUSE_SMALL_PRICE;
-    const zoneBlock = !!target.inRedevZone && !target.sellToImprover;
-    push('9호', '양도 당시 기준시가 1억원 이하 주택 (정비구역·사업시행구역 소재 주택은 제외)', small && !zoneBlock ? 'pass' : 'fail',
-      !small ? `기준시가 ${won(p)} → 1억원 초과` : zoneBlock ? '1억원 이하이나 정비구역·소규모주택정비 사업시행구역 소재 → 제외' : `기준시가 ${won(p)}${target.inRedevZone ? ' · 주거환경개선사업 시행자에게 양도' : ''}`);
-    push('10호', '일반주택 — 제1호~제7호 주택을 빼면 1개의 주택만 소유', isGeneral ? 'pass' : 'fail',
-      isGeneral ? '다른 주택이 제외 주택(장기임대·상속 5년 등) → 이 주택이 유일한 일반주택' : `제외 주택을 빼고 남는 일반주택이 ${generalUnits}개 (${generalPool.map((x) => x.h.label).join(', ') || '없음'})`);
-    push('11호', '조정대상지역 공고일 이전에 매매계약 체결·계약금 수령 (증빙서류)', target.preNoticeContract ? 'pass' : 'na', target.preNoticeContract ? '입력: 해당' : '입력 안 함');
+    spItem('lawsuit', '7호', LAWSUIT);
+    itemSmall('9호');
+    itemGeneral('10호', '제1호~제7호');
+    itemPreNotice('11호');
     spItem('h12', '12호', '§167의3 ①12호 주택 (소형 신축·준공 후 미분양·인구감소지역) — 주택 수에도 미산입');
-    push('12호의2', '보유 2년 이상 + 2026.5.9까지 양도 또는 경과규정(토지거래허가·계약일 기준 4~6개월)', graceStatus, grace.ok ? `${grace.ho} 충족` : '경과규정 미충족', grace.checks);
-    push('15호', '§155·조특법에 따라 1세대1주택으로 보아 §154①(비과세) 요건을 모두 충족하는 주택 (일시적 2주택 등)', target.oneHouseSpecial ? 'pass' : 'na', target.oneHouseSpecial ? '입력: 해당 (비과세 요건은 「1세대1주택 비과세」 판정기로 확인)' : '입력 안 함');
+    itemGrace('12호의2');
+    itemOneHouse('15호', '§155·조특법');
+  } else {
+    itemCombined('2호');
+    itemLow('3호', '제2항의 주택 — 지방 3억원 이하 주택 · §167의3 ①12호 주택 (수 계산에도 미산입)');
+    spItem('relocate', '4호', RELOC);
+    spItem('nonCapital155', '5호', '§155⑧에 따른 수도권 밖 소재 주택');
+    spItem('lawsuit', '8호', LAWSUIT);
+    itemSmall('9호');
+    itemPreNotice('10호');
+    spItem('h12', '11호', '§167의3 ①12호 주택 (소형 신축·준공 후 미분양·인구감소지역)');
+    itemGrace('12호');
+    itemOneHouse('13호', '§156의2·§156의3·조특법');
+    if (target.oneHouseSpecial) warnings.push('§167의11 ①13호는 §156의2(주택+조합원입주권)·§156의3(주택+분양권)·조특법 특례만 인용합니다. §155(일시적 2주택 등)는 들어 있지 않으니, 체크한 특례가 §156의2·§156의3에 해당하는지 확인하세요.');
   }
+  if (three && sp?.only2) warnings.push(`${T.label}: 「${SPECIALS[sp.key].label}」은 2주택(§167의10·§167의11)에서만 인정되는 사유입니다. 3주택 이상에서는 중과 제외 사유가 아닙니다.`);
+  if (hasRights) warnings.push('조합원입주권은 「종전 주택의 가격」(도시정비법 §74①5호), 분양권은 「공급계약서상 공급가격(선택품목 제외)」이 3억원 이하이고 지방 소재이면 수 계산에서 빠집니다. 입주권·분양권의 「기준시가」 칸에는 그 금액을 넣으세요.');
 
   const exemptItems = items.filter((i) => i.status === 'pass');
   const isHeavy = exemptItems.length === 0;
   const surcharge = isHeavy ? (three ? SURCHARGE_3 : SURCHARGE_2) : 0;
-  const prefix = three ? '§167의3 ①' : '§167의10 ①';
-  steps.push({ no: 3, title: `양도주택이 중과 제외 주택인가 (${three ? '§167의3' : '§167의10'} ① 각 호)`, pass: !isHeavy,
+  steps.push({ no: 3, title: `양도주택이 중과 제외 주택인가 (${prefix} 각 호)`, pass: !isHeavy,
     text: isHeavy ? '어느 호에도 해당하지 않음' : `해당: ${exemptItems.map((i) => `${prefix}${i.no}`).join(', ')}` });
   steps.push({ no: 4, title: '결론', pass: !isHeavy,
     text: isHeavy ? `기본세율 +${surcharge * 100}%p 중과 · 장기보유특별공제 배제` : '중과 제외 → 기본세율 · 장기보유특별공제 적용 가능' });
@@ -625,8 +673,6 @@ export function judgeTransferHeavyDetail(input) {
   if (isHeavy && sp && !sp.ok && !(three && sp.only2)) warnings.push(`${T.label}: 선택한 제외 사유(${sp.title})의 요건 중 미충족(✕) 또는 미입력(?) 항목이 있어 인정되지 않았습니다. 아래 호별 표를 확인하고 날짜·금액을 입력하세요.`);
   if (isDate(saleDate) && saleDate < '2022-05-10') warnings.push('양도일이 2022.5.9 이전입니다. 이 판정기는 현행 조문 기준이므로 당시 시행 조문(중과 +10/+20%p 또는 +20/+30%p)을 따로 확인하세요.');
   if (isDate(saleDate) && saleDate >= '2027-01-01') warnings.push('2026 세제개편 정부안에 다주택 중과율 한시 완화(2027년 +5/+10%p 등)가 들어 있습니다. 국회 통과 여부에 따라 가산세율이 달라질 수 있습니다(「세법 동향」 참고).');
-  // 법 §104⑦ 몇 호인가: 주택만 2채=1호, 1주택+입주권·분양권 1개=2호, 주택만 3채 이상=3호, 주택+권리 합 3 이상=4호
-  const lawHo = three ? (hasRights ? '4호' : '3호') : (hasRights ? '2호' : '1호');
   // ⑦항 후단: 보유 2년 미만이면 「기본세율+가산」 세액과 「단기세율(1년 미만 70%, 2년 미만 60%)」 세액 중 큰 것
   let shortTerm = null;
   if (isHeavy && isDate(target.acqDate) && isDate(saleDate) && !heldYears(target.acqDate, saleDate, 2)) {
@@ -635,10 +681,10 @@ export function judgeTransferHeavyDetail(input) {
     warnings.push(shortTerm.text);
   }
   warnings.push('같은 날 2개 이상의 주택을 양도하면 거주자가 선택한 순서대로 양도한 것으로 봅니다 (⑥항 → §154⑨ 준용).');
-  if (!isHeavy && exemptItems.some((i) => ['2호', '3호', '4호', '8호의2'].includes(i.no))) warnings.push('신고 시 과세표준신고서와 함께 「장기임대주택 등 일반주택 중과배제 신청서」·임대차계약서 사본·임차인 주민등록표 등본 등을 제출해야 합니다 (⑦항).');
+  if (!isHeavy && sp?.ok && ['rental', 'reducedRental', 'employee', 'daycare'].includes(sp.key)) warnings.push('신고 시 과세표준신고서와 함께 「장기임대주택 등 일반주택 중과배제 신청서」·임대차계약서 사본·임차인 주민등록표 등본 등을 제출해야 합니다 (⑦항).');
 
   return {
-    ...base, applicable: three ? 'three' : 'two', article, items, exemptItems, grace, lawHo, shortTerm,
+    ...base, applicable: three ? 'three' : 'two', mode, prefix, article, items, exemptItems, grace, lawHo, shortTerm,
     isHeavy, surcharge, ltdExcluded: isHeavy,
     heavyType: isHeavy ? (three ? '3주택 이상 중과' : '2주택 중과') : null,
     summary: isHeavy
