@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  judgeTransferHeavyDetail as judge, evalRental, evalGrace, aptRentalDeadline, addMonths,
+  judgeTransferHeavyDetail as judge, rentalYearsRequired, evalRental, evalGrace, aptRentalDeadline, addMonths,
 } from '../../src/core/transfer-heavy-detail.js';
 
 // 테스트용 주택 만들기 (기본: 서울 조정대상지역 일반 주택, 보유 2년 이상)
@@ -186,6 +186,22 @@ describe('장기임대주택 세부', () => {
   it('날짜·금액을 입력하지 않은 제외 사유는 인정하지 않는다', () => {
     const r = run(T({ special: 'rental', sp: { type: 'ga', registered: true, rent5: true } }), [H('a'), H('b')]);
     expect(r.isHeavy).toBe(true);
+  });
+  it('마목·바목 임대기간: 2020.8.17 이전 등록 8년, 2020.8.18 이후 10년, 미입력은 10년', () => {
+    expect(rentalYearsRequired('ma', '2020-08-17')).toBe(8);
+    expect(rentalYearsRequired('ma', '2020-08-18')).toBe(10);
+    expect(rentalYearsRequired('ba', '2019-01-01')).toBe(8);
+    expect(rentalYearsRequired('ma', '')).toBe(10);
+    expect(rentalYearsRequired('ga', '2017-01-01')).toBe(5);
+  });
+  it('마목 8년: 2018.1월 등록 다세대 — 8년 채운 뒤 양도 제외, 8년 전 양도 중과', () => {
+    const sp = { type: 'ma', regDate: '2018-01-10', startDate: '2018-02-01', priceRef: 500_000_000 };
+    expect(evalRental(H('m', rental(sp)), 'target', '2026-01-31').ok).toBe(true);
+    expect(evalRental(H('m', rental(sp)), 'target', '2026-01-30').ok).toBe(false);
+    // 2020.9월 등록분은 10년이 필요하므로 2028년에는 아직 미충족
+    const sp10 = { ...sp, regDate: '2020-09-01', startDate: '2020-09-10' };
+    expect(evalRental(H('m', rental(sp10)), 'target', '2028-12-01').ok).toBe(false);
+    expect(evalRental(H('m', rental(sp10)), 'target', '2030-09-09').ok).toBe(true);
   });
   it('건설임대(다목)는 2호 이상 필요', () => {
     const sp = { type: 'da', areaOk: true, regDate: '2017-01-01', startDate: '2017-02-01', priceRef: 500_000_000 };

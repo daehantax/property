@@ -82,8 +82,8 @@ export const RENTAL_TYPES = {
   na: { mok: '나목', label: '나목 — 기존 매입임대 2호 이상 (2003.10.29 이전 등록, 국민주택규모)', years: 5, minCount: 2, kind: '매입', priceBase: 'acq', capital: 300_000_000, nonCapital: 300_000_000, regBy: '2003-10-29', national: true, aptDeadline: true },
   da: { mok: '다목', label: '다목 — 건설임대 2호 이상 5년 (2018.3.31까지 등록)', years: 5, minCount: 2, kind: '건설', area: true, priceBase: 'start', capital: 600_000_000, nonCapital: 600_000_000, rent5: true, regBy: '2018-03-31', conv: true, abolishedDeemed: true },
   ra: { mok: '라목', label: '라목 — 지방 미분양 매입임대 5호 이상 (2008.6.11~2009.6.30 분양계약)', years: 5, minCount: 1, kind: '매입', area: true, priceBase: 'acq', capital: 300_000_000, nonCapital: 300_000_000, nonCapitalOnly: true, unsold0809: true, noAptAfter200711: true, noShortToLong: true, aptDeadline: true, abolishedDeemed: true },
-  ma: { mok: '마목', label: '마목 — 장기일반민간임대 매입 10년', years: 10, minCount: 1, kind: '매입', priceBase: 'start', capital: 600_000_000, nonCapital: 300_000_000, rent5: true, noAdjNewAcq: true, noAptAfter200711: true, noShortToLong: true, aptDeadline: true, abolishedDeemed: true },
-  ba: { mok: '바목', label: '바목 — 장기일반민간임대 건설 2호 이상 10년', years: 10, minCount: 2, kind: '건설', area: true, priceBase: 'start', capital: 900_000_000, nonCapital: 900_000_000, rent5: true, conv: true, noShortToLong: true },
+  ma: { mok: '마목', label: '마목 — 장기일반민간임대 매입 (8년 · 2020.8.18 이후 등록분 10년)', years: 10, oldYears: 8, minCount: 1, kind: '매입', priceBase: 'start', capital: 600_000_000, nonCapital: 300_000_000, rent5: true, noAdjNewAcq: true, noAptAfter200711: true, noShortToLong: true, aptDeadline: true, abolishedDeemed: true },
+  ba: { mok: '바목', label: '바목 — 장기일반민간임대 건설 2호 이상 (8년 · 2020.8.18 이후 등록분 10년)', years: 10, oldYears: 8, minCount: 2, kind: '건설', area: true, priceBase: 'start', capital: 900_000_000, nonCapital: 900_000_000, rent5: true, conv: true, noShortToLong: true },
   a: { mok: '아목', label: '아목 — 6년 단기민간임대 매입 (비아파트)', years: 6, minCount: 1, kind: '매입', priceBase: 'start', capital: 400_000_000, nonCapital: 200_000_000, rent5: true, noAdjNewAcq: true },
   ja: { mok: '자목', label: '자목 — 6년 단기민간임대 건설 2호 이상', years: 6, minCount: 2, kind: '건설', area: true, priceBase: 'start', capital: 600_000_000, nonCapital: 600_000_000, rent5: true },
 };
@@ -146,6 +146,18 @@ export function aptRentalDeadline(sp = {}) {
   return { date: cands[0].date, why: cands[0].why, expropriated: !!sp.expropriated };
 }
 
+/** 민특법 개정(2020.8.18)으로 장기일반민간임대 의무기간이 8년 → 10년. 그 전에 등록 신청한 주택은 종전 8년 */
+export const LONG_RENTAL_10Y_FROM = '2020-08-18';
+/**
+ * 목별 필요 임대기간(년). 마목·바목은 등록일이 2020.8.17 이전이면 8년, 이후(또는 등록일 미입력)면 10년.
+ * 등록일을 모르면 납세자에게 불리한 10년으로 본다.
+ */
+export function rentalYearsRequired(type, regDate) {
+  const T = RENTAL_TYPES[type] || RENTAL_TYPES.ga;
+  if (T.oldYears && isDate(regDate) && regDate < LONG_RENTAL_10Y_FROM) return T.oldYears;
+  return T.years;
+}
+
 /**
  * 장기임대주택(①2호) 요건 판정
  * @param role 'target'(이 주택을 양도) | 'other'(다른 주택을 양도 — ④항에 따라 임대기간 미충족이어도 인정)
@@ -156,6 +168,7 @@ export function evalRental(h, role, saleDate) {
   const zone = ZONES[h.zone] || ZONES.capitalCity;
   const checks = [];
   const warnings = [];
+  const years = rentalYearsRequired(sp.type, sp.regDate);   // 마목·바목: 등록일에 따라 8년 또는 10년
   const abolished = !!sp.abolished || !!sp.isApt;   // 민특법 부칙(법률 17482호) §5① 적용 = 폐지된 유형
 
   checks.push(ck('사업자등록(소득세법 §168) + 임대사업자등록(민특법 §5)', sp.registered !== false, sp.registered === false ? '두 가지 등록을 모두 해야 함' : ''));
@@ -216,17 +229,21 @@ export function evalRental(h, role, saleDate) {
     periodNote = '분양전환(임대사업자에게 매각 포함)하는 건설임대주택';
   } else {
     const end = autoEnded ? sp.dutyEndDate : saleDate;
-    periodOk = isDate(sp.startDate) && isDate(end) ? heldYears(sp.startDate, end, T.years) : null;
+    periodOk = isDate(sp.startDate) && isDate(end) ? heldYears(sp.startDate, end, years) : null;
     periodNote = `임대개시일 ${dot(sp.startDate)} ~ ${dot(end)} (등록 후 실제 임대한 날부터 계산, ③항)`;
   }
   if (role === 'other' && periodOk !== true && !volOk) {
     // ④항: 일반주택을 먼저 양도할 때는 임대기간을 아직 못 채워도 장기임대주택으로 본다
-    checks.push(ck(`${T.years}년 이상 임대`, true, `아직 미충족이어도 인정(④항). ${periodNote}`));
-    warnings.push(`${h.label}: 일반주택 양도 후 임대기간(${T.years}년)을 채우지 못하면 그 사유가 생긴 달의 말일부터 2개월 이내에 중과세액과의 차액을 신고·납부해야 합니다 (⑤항). 임대의무호수를 6개월 넘게 임대하지 않은 경우도 같습니다.`);
+    checks.push(ck(`${years}년 이상 임대`, true, `아직 미충족이어도 인정(④항). ${periodNote}`));
+    warnings.push(`${h.label}: 일반주택 양도 후 임대기간(${years}년)을 채우지 못하면 그 사유가 생긴 달의 말일부터 2개월 이내에 중과세액과의 차액을 신고·납부해야 합니다 (⑤항). 임대의무호수를 6개월 넘게 임대하지 않은 경우도 같습니다.`);
   } else {
-    checks.push(ck(`${T.years}년 이상 임대`, periodOk, periodNote));
+    checks.push(ck(`${years}년 이상 임대`, periodOk, periodNote));
   }
-  if (sp.type === 'ma') warnings.push(`${h.label}: 마목의 임대기간은 현행 조문상 10년입니다. 2020.8.17 이전 등록분(종전 8년) 등은 개정 부칙의 경과규정을 따로 확인하세요.`);
+  if (T.oldYears) {
+    warnings.push(isDate(sp.regDate)
+      ? `${h.label}: ${T.mok} 임대기간을 ${years}년으로 판정했습니다 (등록일 ${dot(sp.regDate)} — 2020.8.17 이전 등록 신청분은 종전 8년, 2020.8.18 이후는 10년. 2020.10.7 개정 시행령 부칙).`
+      : `${h.label}: ${T.mok}은 등록일에 따라 임대기간이 8년(2020.8.17 이전 등록) 또는 10년입니다. 등록일을 입력하지 않아 10년으로 판정했습니다.`);
+  }
   if (sp.type === 'ga') warnings.push(`${h.label}: 가목의 기준시가 6억(3억) 요건은 2011.10.13 이전 등록분은 「취득 당시」 기준입니다 (책 300쪽).`);
 
   // 아파트 매입임대 양도기한 (가목2)·나목2)·라목8)·마목4))
