@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  judgeTransferHeavyDetail as judge, rentalYearsRequired, evalRental, evalGrace, aptRentalDeadline, addMonths,
+  judgeTransferHeavyDetail as judge, rentalYearsRequired, rightTransferRate, evalRental, evalGrace, aptRentalDeadline, addMonths,
 } from '../../src/core/transfer-heavy-detail.js';
 
 // 테스트용 주택 만들기 (기본: 서울 조정대상지역 일반 주택, 보유 2년 이상)
@@ -227,5 +227,34 @@ describe('날짜 계산', () => {
   it('addMonths: 말일 보정', () => {
     expect(addMonths('2026-05-09', 4)).toBe('2026-09-09');
     expect(addMonths('2025-10-31', 4)).toBe('2026-02-28');
+  });
+});
+
+describe('법 §104⑦ 적용 호와 입주권·분양권 양도', () => {
+  it('적용 호: 주택 2채=1호, 1주택+입주권=2호, 주택 3채=3호, 주택+권리 합 3=4호', () => {
+    expect(run(T(), [H('a')]).lawHo).toBe('1호');
+    expect(run(T(), [H('입주권', { kind: 'inway' })]).lawHo).toBe('2호');
+    expect(run(T(), [H('a'), H('b')]).lawHo).toBe('3호');
+    expect(run(T(), [H('a'), H('분양권', { kind: 'presale', presaleAcqDate: '2023-01-01' })]).lawHo).toBe('4호');
+  });
+  it('1주택+입주권 1개: 주택을 팔면 +20%p 중과', () => {
+    const r = run(T(), [H('입주권', { kind: 'inway' })]);
+    expect(r.isHeavy).toBe(true);
+    expect(r.surcharge).toBe(0.20);
+  });
+  it('입주권·분양권 자체 양도는 ⑦항 중과 아님 — 법 §104① 세율', () => {
+    const r = run(T({ kind: 'inway', acqDate: '2020-01-01' }), [H('a')]);
+    expect(r.applicable).toBe('notHouse');
+    expect(r.isHeavy).toBe(false);
+    expect(r.rightRate.basic).toBe(true);
+    expect(rightTransferRate('inway', '2025-06-01', '2026-12-11').rate).toBe(0.60);
+    expect(rightTransferRate('inway', '2026-06-01', '2026-12-11').rate).toBe(0.70);
+    expect(rightTransferRate('presale', '2020-01-01', '2026-12-11').rate).toBe(0.60);
+    expect(rightTransferRate('presale', '2026-06-01', '2026-12-11').rate).toBe(0.70);
+  });
+  it('⑦항 후단: 보유 2년 미만 중과 주택은 단기세율과 비교과세', () => {
+    expect(run(T({ acqDate: '2025-06-01' }), [H('a')]).shortTerm.rate).toBe(0.60);
+    expect(run(T({ acqDate: '2026-06-01' }), [H('a')]).shortTerm.rate).toBe(0.70);
+    expect(run(T(), [H('a')]).shortTerm).toBe(null);
   });
 });

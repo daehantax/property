@@ -12,7 +12,7 @@
  */
 
 import {
-  judgeTransferHeavyDetail, ZONES, ADJ_AREAS, KIND_LABEL, SPECIALS, RENTAL_TYPES, H12_TYPES,
+  judgeTransferHeavyDetail, ZONES, ADJ_AREAS, KIND_LABEL, SPECIALS, RENTAL_TYPES, H12_TYPES, LAW_104_7,
 } from '../../core/transfer-heavy-detail.js';
 
 const $ = (id) => document.getElementById(id);
@@ -280,15 +280,24 @@ function judge() {
       <td class="c"><span class="st ${ST[i.status][0]}">${ST[i.status][1]}</span></td>
     </tr>`).join('');
 
+  const lawRows = LAW_104_7.map((l) => `<tr class="${l.no === r.lawHo ? 'pass' : ''}">
+      <td class="c"><b>${l.no}</b></td><td>${esc(l.text)}</td><td class="c">+${l.add * 100}%p</td>
+      <td class="c">${esc(l.decree)}${l.no === r.lawHo ? `<br><span class="st ${r.isHeavy ? 'bad' : 'pass'}">${r.isHeavy ? '적용' : '검토 → 제외'}</span>` : ''}</td>
+    </tr>`).join('');
+
   $('result').innerHTML = `
     <div class="verdict ${r.isHeavy ? 'heavy' : 'light'}">
       <span class="tag">${r.isHeavy ? '중과 대상' : '중과 없음'}</span>
-      <div class="head">${r.isHeavy ? `${r.heavyType} · 기본세율 +${(r.surcharge * 100).toFixed(0)}%p` : '중과 없음 (기본세율)'}</div>
-      <div class="sub">${esc(r.summary)}<br>${r.isHeavy ? '장기보유특별공제 <b>배제</b> (법 §95②)' : '장기보유특별공제 적용 가능'}${r.article ? ` · 적용 조문: ${esc(r.article)}` : ''}</div>
+      <div class="head">${r.isHeavy ? `${r.heavyType} · 기본세율 +${(r.surcharge * 100).toFixed(0)}%p` : (r.rightRate ? `중과 아님 · ${esc(r.rightRate.label)}` : '중과 없음 (기본세율)')}</div>
+      <div class="sub">${esc(r.summary)}<br>${r.isHeavy ? `장기보유특별공제 <b>배제</b> (법 §95②) · 법 §104⑦${r.lawHo}${r.shortTerm ? `<br><b>단기보유 비교과세</b>: ${esc(r.shortTerm.text)}` : ''}` : (r.rightRate ? '법 §104① 세율 적용' : '장기보유특별공제 적용 가능')}${r.article ? ` · 적용 조문: ${esc(r.article)}` : ''}</div>
     </div>
     <div class="legend">${legend}</div>
 
-    <h4 class="sec">판정 4단계</h4>
+    <h4 class="sec">소득세법 §104⑦ — 어느 호에 해당하는가</h4>
+    <table class="tb"><thead><tr><th>호</th><th>중과 대상 (모두 「주택」을 양도하는 경우)</th><th>가산</th><th>시행령</th></tr></thead><tbody>${lawRows}</tbody></table>
+    <div class="hint">조합원입주권·분양권은 주택 수를 셀 때만 포함됩니다(2호·4호). 입주권·분양권 자체를 팔 때는 이 조항이 아니라 법 §104①의 세율(분양권 60~70%, 입주권 2년 이상 기본세율)이 적용됩니다.${r.isHeavy ? '' : (r.lawHo ? ' 표시된 호는 주택 수 기준으로 검토 대상이 된 호이며, 제외 사유에 해당해 중과하지 않습니다.' : '')}</div>
+
+    <h4 class="sec">판정 단계</h4>
     <ol class="steps">${r.steps.map((s) => `<li><span class="n">${s.no}</span><div><b>${esc(s.title)}</b>${esc(s.text)}</div></li>`).join('')}</ol>
 
     <h4 class="sec">주택 수 계산 — 1세대 ${r.houseCount}주택${r.marriageDeduct ? ` (혼인 특례로 ${r.marriageDeduct}주택 차감)` : ''}</h4>
