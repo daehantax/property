@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  judgeTransferHeavyDetail as judge, evalRental, evalGrace, aptRentalDeadline, addMonths,
+  judgeTransferHeavyDetail as judge, rentalYearsRequired, rightTransferRate, evalRental, evalGrace, aptRentalDeadline, addMonths,
 } from '../../src/core/transfer-heavy-detail.js';
 
 // 테스트용 주택 만들기 (기본: 서울 조정대상지역 일반 주택, 보유 2년 이상)
@@ -187,6 +187,22 @@ describe('장기임대주택 세부', () => {
     const r = run(T({ special: 'rental', sp: { type: 'ga', registered: true, rent5: true } }), [H('a'), H('b')]);
     expect(r.isHeavy).toBe(true);
   });
+  it('마목·바목 임대기간: 2020.8.17 이전 등록 8년, 2020.8.18 이후 10년, 미입력은 10년', () => {
+    expect(rentalYearsRequired('ma', '2020-08-17')).toBe(8);
+    expect(rentalYearsRequired('ma', '2020-08-18')).toBe(10);
+    expect(rentalYearsRequired('ba', '2019-01-01')).toBe(8);
+    expect(rentalYearsRequired('ma', '')).toBe(10);
+    expect(rentalYearsRequired('ga', '2017-01-01')).toBe(5);
+  });
+  it('마목 8년: 2018.1월 등록 다세대 — 8년 채운 뒤 양도 제외, 8년 전 양도 중과', () => {
+    const sp = { type: 'ma', regDate: '2018-01-10', startDate: '2018-02-01', priceRef: 500_000_000 };
+    expect(evalRental(H('m', rental(sp)), 'target', '2026-01-31').ok).toBe(true);
+    expect(evalRental(H('m', rental(sp)), 'target', '2026-01-30').ok).toBe(false);
+    // 2020.9월 등록분은 10년이 필요하므로 2028년에는 아직 미충족
+    const sp10 = { ...sp, regDate: '2020-09-01', startDate: '2020-09-10' };
+    expect(evalRental(H('m', rental(sp10)), 'target', '2028-12-01').ok).toBe(false);
+    expect(evalRental(H('m', rental(sp10)), 'target', '2030-09-09').ok).toBe(true);
+  });
   it('건설임대(다목)는 2호 이상 필요', () => {
     const sp = { type: 'da', areaOk: true, regDate: '2017-01-01', startDate: '2017-02-01', priceRef: 500_000_000 };
     expect(evalRental(H('c', rental({ ...sp, count: 1 })), 'target', SALE).ok).toBe(false);
@@ -211,5 +227,34 @@ describe('날짜 계산', () => {
   it('addMonths: 말일 보정', () => {
     expect(addMonths('2026-05-09', 4)).toBe('2026-09-09');
     expect(addMonths('2025-10-31', 4)).toBe('2026-02-28');
+  });
+});
+
+describe('법 §104⑦ 적용 호와 입주권·분양권 양도', () => {
+  it('적용 호: 주택 2채=1호, 1주택+입주권=2호, 주택 3채=3호, 주택+권리 합 3=4호', () => {
+    expect(run(T(), [H('a')]).lawHo).toBe('1호');
+    expect(run(T(), [H('입주권', { kind: 'inway' })]).lawHo).toBe('2호');
+    expect(run(T(), [H('a'), H('b')]).lawHo).toBe('3호');
+    expect(run(T(), [H('a'), H('분양권', { kind: 'presale', presaleAcqDate: '2023-01-01' })]).lawHo).toBe('4호');
+  });
+  it('1주택+입주권 1개: 주택을 팔면 +20%p 중과', () => {
+    const r = run(T(), [H('입주권', { kind: 'inway' })]);
+    expect(r.isHeavy).toBe(true);
+    expect(r.surcharge).toBe(0.20);
+  });
+  it('입주권·분양권 자체 양도는 ⑦항 중과 아님 — 법 §104① 세율', () => {
+    const r = run(T({ kind: 'inway', acqDate: '2020-01-01' }), [H('a')]);
+    expect(r.applicable).toBe('notHouse');
+    expect(r.isHeavy).toBe(false);
+    expect(r.rightRate.basic).toBe(true);
+    expect(rightTransferRate('inway', '2025-06-01', '2026-12-11').rate).toBe(0.60);
+    expect(rightTransferRate('inway', '2026-06-01', '2026-12-11').rate).toBe(0.70);
+    expect(rightTransferRate('presale', '2020-01-01', '2026-12-11').rate).toBe(0.60);
+    expect(rightTransferRate('presale', '2026-06-01', '2026-12-11').rate).toBe(0.70);
+  });
+  it('⑦항 후단: 보유 2년 미만 중과 주택은 단기세율과 비교과세', () => {
+    expect(run(T({ acqDate: '2025-06-01' }), [H('a')]).shortTerm.rate).toBe(0.60);
+    expect(run(T({ acqDate: '2026-06-01' }), [H('a')]).shortTerm.rate).toBe(0.70);
+    expect(run(T(), [H('a')]).shortTerm).toBe(null);
   });
 });

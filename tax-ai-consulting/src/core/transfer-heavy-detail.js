@@ -42,6 +42,36 @@ export const TWO_HOUSE_SMALL_PRICE = 100_000_000; // §167의10 ① 9호: 기준
 export const HEAVY_RESTART = '2026-05-10';        // 중과 재시행일 (2026.5.9까지 한시 유예)
 export const APT_RENTAL_DEADLINE = '2027-12-31';  // §167의3 ⑪: 아파트 매입임대 양도기한
 
+/**
+ * 소득세법 §104⑦ 각 호 — 중과되는 것은 「조정대상지역에 있는 주택」을 양도할 때뿐이다.
+ * 조합원입주권·분양권은 주택 수를 셀 때만 들어가고(2호·4호), 그 자체를 팔 때는 ⑦항 대상이 아니다.
+ */
+export const LAW_104_7 = [
+  { no: '1호', add: 0.20, text: '조정대상지역 주택으로서 1세대 2주택에 해당하는 주택', decree: '시행령 §167의10' },
+  { no: '2호', add: 0.20, text: '조정대상지역 주택으로서 1세대가 1주택과 조합원입주권 또는 분양권을 1개 보유한 경우의 해당 주택 (장기임대주택 등 제외)', decree: '시행령 §167의11' },
+  { no: '3호', add: 0.30, text: '조정대상지역 주택으로서 1세대 3주택 이상에 해당하는 주택', decree: '시행령 §167의3' },
+  { no: '4호', add: 0.30, text: '조정대상지역 주택으로서 1세대가 주택과 조합원입주권 또는 분양권을 보유하고 그 수의 합이 3 이상인 경우의 해당 주택 (장기임대주택 등 제외)', decree: '시행령 §167의4' },
+];
+
+/**
+ * 조합원입주권·분양권 자체를 양도할 때의 세율 (법 §104①, 2021.6.1 이후 양도분 — 책 318쪽)
+ *   분양권      : 1년 미만 70%, 1년 이상 60% (조정대상지역·주택 수와 무관)
+ *   조합원입주권: 1년 미만 70%, 1년 이상 2년 미만 60%, 2년 이상 기본세율(6~45%)
+ */
+export function rightTransferRate(kind, acqDate, saleDate) {
+  const known = isDate(acqDate) && isDate(saleDate);
+  const y1 = known && heldYears(acqDate, saleDate, 1);
+  const y2 = known && heldYears(acqDate, saleDate, 2);
+  if (kind === 'presale') {
+    if (!known) return { rate: null, label: '보유 1년 미만 70%, 1년 이상 60%' };
+    return y1 ? { rate: 0.60, label: '60% (보유 1년 이상 분양권)' } : { rate: 0.70, label: '70% (보유 1년 미만 분양권)' };
+  }
+  if (!known) return { rate: null, label: '보유 1년 미만 70%, 2년 미만 60%, 2년 이상 기본세율' };
+  if (!y1) return { rate: 0.70, label: '70% (보유 1년 미만 조합원입주권)' };
+  if (!y2) return { rate: 0.60, label: '60% (보유 1년 이상 2년 미만 조합원입주권)' };
+  return { rate: null, basic: true, label: '기본세율 6~45% (보유 2년 이상 조합원입주권)' };
+}
+
 /** 권역: capital=수도권 여부(임대주택 가액 한도 등), ho1=제1호(3억 이하 제외) 대상 지역 여부 */
 export const ZONES = {
   capitalCity: { label: '수도권 (서울 / 인천·경기의 동 지역)', capital: true, ho1: false },
@@ -82,8 +112,8 @@ export const RENTAL_TYPES = {
   na: { mok: '나목', label: '나목 — 기존 매입임대 2호 이상 (2003.10.29 이전 등록, 국민주택규모)', years: 5, minCount: 2, kind: '매입', priceBase: 'acq', capital: 300_000_000, nonCapital: 300_000_000, regBy: '2003-10-29', national: true, aptDeadline: true },
   da: { mok: '다목', label: '다목 — 건설임대 2호 이상 5년 (2018.3.31까지 등록)', years: 5, minCount: 2, kind: '건설', area: true, priceBase: 'start', capital: 600_000_000, nonCapital: 600_000_000, rent5: true, regBy: '2018-03-31', conv: true, abolishedDeemed: true },
   ra: { mok: '라목', label: '라목 — 지방 미분양 매입임대 5호 이상 (2008.6.11~2009.6.30 분양계약)', years: 5, minCount: 1, kind: '매입', area: true, priceBase: 'acq', capital: 300_000_000, nonCapital: 300_000_000, nonCapitalOnly: true, unsold0809: true, noAptAfter200711: true, noShortToLong: true, aptDeadline: true, abolishedDeemed: true },
-  ma: { mok: '마목', label: '마목 — 장기일반민간임대 매입 10년', years: 10, minCount: 1, kind: '매입', priceBase: 'start', capital: 600_000_000, nonCapital: 300_000_000, rent5: true, noAdjNewAcq: true, noAptAfter200711: true, noShortToLong: true, aptDeadline: true, abolishedDeemed: true },
-  ba: { mok: '바목', label: '바목 — 장기일반민간임대 건설 2호 이상 10년', years: 10, minCount: 2, kind: '건설', area: true, priceBase: 'start', capital: 900_000_000, nonCapital: 900_000_000, rent5: true, conv: true, noShortToLong: true },
+  ma: { mok: '마목', label: '마목 — 장기일반민간임대 매입 (8년 · 2020.8.18 이후 등록분 10년)', years: 10, oldYears: 8, minCount: 1, kind: '매입', priceBase: 'start', capital: 600_000_000, nonCapital: 300_000_000, rent5: true, noAdjNewAcq: true, noAptAfter200711: true, noShortToLong: true, aptDeadline: true, abolishedDeemed: true },
+  ba: { mok: '바목', label: '바목 — 장기일반민간임대 건설 2호 이상 (8년 · 2020.8.18 이후 등록분 10년)', years: 10, oldYears: 8, minCount: 2, kind: '건설', area: true, priceBase: 'start', capital: 900_000_000, nonCapital: 900_000_000, rent5: true, conv: true, noShortToLong: true },
   a: { mok: '아목', label: '아목 — 6년 단기민간임대 매입 (비아파트)', years: 6, minCount: 1, kind: '매입', priceBase: 'start', capital: 400_000_000, nonCapital: 200_000_000, rent5: true, noAdjNewAcq: true },
   ja: { mok: '자목', label: '자목 — 6년 단기민간임대 건설 2호 이상', years: 6, minCount: 2, kind: '건설', area: true, priceBase: 'start', capital: 600_000_000, nonCapital: 600_000_000, rent5: true },
 };
@@ -146,6 +176,18 @@ export function aptRentalDeadline(sp = {}) {
   return { date: cands[0].date, why: cands[0].why, expropriated: !!sp.expropriated };
 }
 
+/** 민특법 개정(2020.8.18)으로 장기일반민간임대 의무기간이 8년 → 10년. 그 전에 등록 신청한 주택은 종전 8년 */
+export const LONG_RENTAL_10Y_FROM = '2020-08-18';
+/**
+ * 목별 필요 임대기간(년). 마목·바목은 등록일이 2020.8.17 이전이면 8년, 이후(또는 등록일 미입력)면 10년.
+ * 등록일을 모르면 납세자에게 불리한 10년으로 본다.
+ */
+export function rentalYearsRequired(type, regDate) {
+  const T = RENTAL_TYPES[type] || RENTAL_TYPES.ga;
+  if (T.oldYears && isDate(regDate) && regDate < LONG_RENTAL_10Y_FROM) return T.oldYears;
+  return T.years;
+}
+
 /**
  * 장기임대주택(①2호) 요건 판정
  * @param role 'target'(이 주택을 양도) | 'other'(다른 주택을 양도 — ④항에 따라 임대기간 미충족이어도 인정)
@@ -156,6 +198,7 @@ export function evalRental(h, role, saleDate) {
   const zone = ZONES[h.zone] || ZONES.capitalCity;
   const checks = [];
   const warnings = [];
+  const years = rentalYearsRequired(sp.type, sp.regDate);   // 마목·바목: 등록일에 따라 8년 또는 10년
   const abolished = !!sp.abolished || !!sp.isApt;   // 민특법 부칙(법률 17482호) §5① 적용 = 폐지된 유형
 
   checks.push(ck('사업자등록(소득세법 §168) + 임대사업자등록(민특법 §5)', sp.registered !== false, sp.registered === false ? '두 가지 등록을 모두 해야 함' : ''));
@@ -216,17 +259,21 @@ export function evalRental(h, role, saleDate) {
     periodNote = '분양전환(임대사업자에게 매각 포함)하는 건설임대주택';
   } else {
     const end = autoEnded ? sp.dutyEndDate : saleDate;
-    periodOk = isDate(sp.startDate) && isDate(end) ? heldYears(sp.startDate, end, T.years) : null;
+    periodOk = isDate(sp.startDate) && isDate(end) ? heldYears(sp.startDate, end, years) : null;
     periodNote = `임대개시일 ${dot(sp.startDate)} ~ ${dot(end)} (등록 후 실제 임대한 날부터 계산, ③항)`;
   }
   if (role === 'other' && periodOk !== true && !volOk) {
     // ④항: 일반주택을 먼저 양도할 때는 임대기간을 아직 못 채워도 장기임대주택으로 본다
-    checks.push(ck(`${T.years}년 이상 임대`, true, `아직 미충족이어도 인정(④항). ${periodNote}`));
-    warnings.push(`${h.label}: 일반주택 양도 후 임대기간(${T.years}년)을 채우지 못하면 그 사유가 생긴 달의 말일부터 2개월 이내에 중과세액과의 차액을 신고·납부해야 합니다 (⑤항). 임대의무호수를 6개월 넘게 임대하지 않은 경우도 같습니다.`);
+    checks.push(ck(`${years}년 이상 임대`, true, `아직 미충족이어도 인정(④항). ${periodNote}`));
+    warnings.push(`${h.label}: 일반주택 양도 후 임대기간(${years}년)을 채우지 못하면 그 사유가 생긴 달의 말일부터 2개월 이내에 중과세액과의 차액을 신고·납부해야 합니다 (⑤항). 임대의무호수를 6개월 넘게 임대하지 않은 경우도 같습니다.`);
   } else {
-    checks.push(ck(`${T.years}년 이상 임대`, periodOk, periodNote));
+    checks.push(ck(`${years}년 이상 임대`, periodOk, periodNote));
   }
-  if (sp.type === 'ma') warnings.push(`${h.label}: 마목의 임대기간은 현행 조문상 10년입니다. 2020.8.17 이전 등록분(종전 8년) 등은 개정 부칙의 경과규정을 따로 확인하세요.`);
+  if (T.oldYears) {
+    warnings.push(isDate(sp.regDate)
+      ? `${h.label}: ${T.mok} 임대기간을 ${years}년으로 판정했습니다 (등록일 ${dot(sp.regDate)} — 2020.8.17 이전 등록 신청분은 종전 8년, 2020.8.18 이후는 10년. 2020.10.7 개정 시행령 부칙).`
+      : `${h.label}: ${T.mok}은 등록일에 따라 임대기간이 8년(2020.8.17 이전 등록) 또는 10년입니다. 등록일을 입력하지 않아 10년으로 판정했습니다.`);
+  }
   if (sp.type === 'ga') warnings.push(`${h.label}: 가목의 기준시가 6억(3억) 요건은 2011.10.13 이전 등록분은 「취득 당시」 기준입니다 (책 300쪽).`);
 
   // 아파트 매입임대 양도기한 (가목2)·나목2)·라목8)·마목4))
@@ -413,7 +460,7 @@ export function judgeTransferHeavyDetail(input) {
   const warnings = [];
   const steps = [];
   const area = ADJ_AREAS[target.adjArea] || ADJ_AREAS.none;
-  const lawRef = ['소득세법 §104⑦(다주택 중과세율)', '소득세법 §95②(장기보유특별공제 배제)', '소득세법 시행령 §167의3(3주택 이상)', '소득세법 시행령 §167의10(2주택)', '국세청 「2026 주택과 세금」 책 292~317쪽'];
+  const lawRef = ['소득세법 §104⑦(다주택 중과세율)', '소득세법 §104①(분양권·입주권·단기 양도 세율)', '소득세법 §95②(장기보유특별공제 배제)', '소득세법 시행령 §167의3(3주택 이상)', '소득세법 시행령 §167의10(2주택)', '국세청 「2026 주택과 세금」 책 292~317쪽'];
 
   // ── 주택별 판정: 주택 수 산입 여부 + 중과 제외 사유 ──────────────────────
   const houses = all.map((h) => {
@@ -469,8 +516,15 @@ export function judgeTransferHeavyDetail(input) {
 
   // 양도 대상이 주택이 아닌 경우
   if (target.kind === 'inway' || target.kind === 'presale') {
-    steps.push({ no: 1, title: '양도 자산', pass: false, text: `${KIND_LABEL[target.kind]} 자체의 양도는 다주택 중과(법 §104⑦) 대상이 아닙니다. ${target.kind === 'presale' ? '분양권은 별도 세율(1년 미만 70%, 그 외 60%)이 적용됩니다.' : '조합원입주권은 기본세율이 적용됩니다.'}` });
-    return { ...base, applicable: 'notHouse', summary: `${KIND_LABEL[target.kind]} 양도 — 다주택 중과 대상 아님` };
+    const rr = rightTransferRate(target.kind, target.kind === 'presale' && isDate(target.presaleAcqDate) ? target.presaleAcqDate : target.acqDate, saleDate);
+    const kl = KIND_LABEL[target.kind];
+    steps.push({ no: 1, title: '양도 자산이 「주택」인가', pass: false, text: `${kl} 양도 — 법 §104⑦은 조정대상지역에 있는 「주택」을 양도할 때만 +20/+30%p를 더합니다. ${kl} 자체의 양도는 다른 주택이 몇 채든 ⑦항 중과 대상이 아닙니다.` });
+    steps.push({ no: 2, title: '적용 세율 (법 §104①)', pass: null, text: `${rr.label} — 조정대상지역 여부·주택 수와 무관` });
+    warnings.push(target.kind === 'presale'
+      ? '분양권은 부동산을 취득할 수 있는 권리이므로 장기보유특별공제가 없습니다. 「일반 세율」이 아니라 60%(1년 미만 70%) 단일세율이라는 점에 유의하세요.'
+      : '조합원입주권은 2년 이상 보유하면 기본세율입니다. 장기보유특별공제는 원조합원의 관리처분계획인가 전 종전 부동산 보유기간분 양도차익에만 적용됩니다(승계조합원은 없음). 1세대1주택 요건을 갖춘 입주권 비과세는 「재건축·재개발」 판정기에서 확인하세요.');
+    warnings.push(`반대로 이 ${kl}을(를) 가진 상태에서 조정대상지역의 「주택」을 팔면, ${kl}이 주택 수에 들어가 그 주택이 중과됩니다 (법 §104⑦2호·4호).`);
+    return { ...base, applicable: 'notHouse', rightRate: rr, summary: `${kl} 양도 — 다주택 중과(법 §104⑦) 대상 아님 · 세율 ${rr.label}` };
   }
 
   // ── 1단계: 조정대상지역 ───────────────────────────────────────
@@ -571,12 +625,20 @@ export function judgeTransferHeavyDetail(input) {
   if (isHeavy && sp && !sp.ok && !(three && sp.only2)) warnings.push(`${T.label}: 선택한 제외 사유(${sp.title})의 요건 중 미충족(✕) 또는 미입력(?) 항목이 있어 인정되지 않았습니다. 아래 호별 표를 확인하고 날짜·금액을 입력하세요.`);
   if (isDate(saleDate) && saleDate < '2022-05-10') warnings.push('양도일이 2022.5.9 이전입니다. 이 판정기는 현행 조문 기준이므로 당시 시행 조문(중과 +10/+20%p 또는 +20/+30%p)을 따로 확인하세요.');
   if (isDate(saleDate) && saleDate >= '2027-01-01') warnings.push('2026 세제개편 정부안에 다주택 중과율 한시 완화(2027년 +5/+10%p 등)가 들어 있습니다. 국회 통과 여부에 따라 가산세율이 달라질 수 있습니다(「세법 동향」 참고).');
-  if (isHeavy && isDate(target.acqDate) && isDate(saleDate) && !heldYears(target.acqDate, saleDate, 2)) warnings.push('보유기간 2년 미만: 중과세율로 계산한 세액과 단기 양도세율(1년 미만 70%, 2년 미만 60%)로 계산한 세액 중 큰 금액이 적용됩니다 (법 §104⑦ 후단).');
+  // 법 §104⑦ 몇 호인가: 주택만 2채=1호, 1주택+입주권·분양권 1개=2호, 주택만 3채 이상=3호, 주택+권리 합 3 이상=4호
+  const lawHo = three ? (hasRights ? '4호' : '3호') : (hasRights ? '2호' : '1호');
+  // ⑦항 후단: 보유 2년 미만이면 「기본세율+가산」 세액과 「단기세율(1년 미만 70%, 2년 미만 60%)」 세액 중 큰 것
+  let shortTerm = null;
+  if (isHeavy && isDate(target.acqDate) && isDate(saleDate) && !heldYears(target.acqDate, saleDate, 2)) {
+    const rate = heldYears(target.acqDate, saleDate, 1) ? 0.60 : 0.70;
+    shortTerm = { rate, text: `보유기간 2년 미만 → ① 기본세율+${surcharge * 100}%p로 계산한 산출세액과 ② 단기세율 ${rate * 100}%(법 §104①${rate === 0.7 ? '3' : '2'}호)로 계산한 산출세액 중 큰 금액 (법 §104⑦ 후단)` };
+    warnings.push(shortTerm.text);
+  }
   warnings.push('같은 날 2개 이상의 주택을 양도하면 거주자가 선택한 순서대로 양도한 것으로 봅니다 (⑥항 → §154⑨ 준용).');
   if (!isHeavy && exemptItems.some((i) => ['2호', '3호', '4호', '8호의2'].includes(i.no))) warnings.push('신고 시 과세표준신고서와 함께 「장기임대주택 등 일반주택 중과배제 신청서」·임대차계약서 사본·임차인 주민등록표 등본 등을 제출해야 합니다 (⑦항).');
 
   return {
-    ...base, applicable: three ? 'three' : 'two', article, items, exemptItems, grace,
+    ...base, applicable: three ? 'three' : 'two', article, items, exemptItems, grace, lawHo, shortTerm,
     isHeavy, surcharge, ltdExcluded: isHeavy,
     heavyType: isHeavy ? (three ? '3주택 이상 중과' : '2주택 중과') : null,
     summary: isHeavy
