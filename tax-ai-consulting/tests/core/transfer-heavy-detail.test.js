@@ -258,3 +258,50 @@ describe('법 §104⑦ 적용 호와 입주권·분양권 양도', () => {
     expect(run(T(), [H('a')]).shortTerm).toBe(null);
   });
 });
+
+describe('§167의4 (주택+입주권·분양권 합 3 이상) · §167의11 (1주택+권리 1개)', () => {
+  const IN = (label, over = {}) => H(label, { kind: 'inway', ...over });
+  it('조문 선택: 합 3 이상=§167의4(a4), 1주택+1권리=§167의11(a11)', () => {
+    expect(run(T(), [H('a'), IN('입주권')]).mode).toBe('a4');
+    expect(run(T(), [IN('입주권')]).mode).toBe('a11');
+    expect(run(T(), [H('a'), H('b')]).mode).toBe('a3');
+    expect(run(T(), [H('a')]).mode).toBe('a10');
+  });
+  it('§167의4 ③4호: 1주택 + 입주권 2개 → 유일한 주택은 일반주택이라 중과 제외', () => {
+    const r = run(T(), [IN('입주권1'), IN('입주권2')]);
+    expect(r.houseCount).toBe(3);
+    expect(r.isHeavy).toBe(false);
+    expect(r.exemptItems[0].no).toBe('4호');
+  });
+  it('§167의4: 2주택 + 입주권 1개 → +30%p 중과', () => {
+    const r = run(T(), [H('a'), IN('입주권')]);
+    expect(r.isHeavy).toBe(true);
+    expect(r.surcharge).toBe(0.30);
+    expect(r.items.map((i) => i.no)).toEqual(['1호', '2호', '4호', '5호', '6호', '6호의2', '7호']);
+  });
+  it('§167의4 ②1호: 지방 소재 종전주택 가격 3억 이하 입주권은 수에서 제외', () => {
+    const r = run(T(), [H('a'), IN('지방입주권', { zone: 'local', price: 250_000_000 })]);
+    expect(r.houseCount).toBe(2);
+    expect(r.mode).toBe('a10');
+  });
+  it('§167의11: 호 번호 체계와 9호(1억 이하)·8호(소송)·4호(취학)', () => {
+    const r = run(T(), [IN('입주권')]);
+    expect(r.items.map((i) => i.no)).toEqual(['2호', '3호', '4호', '5호', '8호', '9호', '10호', '11호', '12호', '13호']);
+    expect(r.isHeavy).toBe(true);
+    expect(run(T({ price: 90_000_000 }), [IN('입주권')]).exemptItems[0].no).toBe('9호');
+    expect(run(T({ special: 'lawsuit', sp: {} }), [IN('입주권')]).exemptItems[0].no).toBe('8호');
+    expect(run(T({ special: 'relocate', sp: { acqPrice: 250_000_000, lived1y: true } }), [IN('입주권')]).exemptItems[0].no).toBe('4호');
+  });
+  it('§167의11 ①2호: 양도주택이 상속주택(5년 이내)이면 제외', () => {
+    expect(run(T({ special: 'inherit', sp: { inheritDate: '2023-04-10' } }), [IN('입주권')]).exemptItems[0].no).toBe('2호');
+  });
+  it('혼인 특례는 혼인으로 3 이상이 된 경우에만 — 2주택에는 차감하지 않는다', () => {
+    const r = run(T(), [H('배우자1', { owner: 'spouse' })], { marriage: { applies: true, date: '2024-03-01' } });
+    expect(r.houseCount).toBe(2);
+    expect(r.isHeavy).toBe(true);
+  });
+  it('§167의4 ⑤: 배우자의 입주권도 차감 대상', () => {
+    const r = run(T(), [H('본인2'), IN('배우자입주권', { owner: 'spouse' })], { marriage: { applies: true, date: '2024-03-01' } });
+    expect(r.houseCount).toBe(2);
+  });
+});
