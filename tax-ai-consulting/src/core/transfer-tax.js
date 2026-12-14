@@ -182,6 +182,9 @@ function heavySurcharge(ownCount, reformYear) {
   return ownCount === 2 ? s.two : s.threePlus;
 }
 
+// 신고서 작성 모듈(transfer-return.js)이 같은 세율표·공제율을 쓰도록 내보낸다 (계산 로직은 한 곳에만 둔다)
+export { baseBracket, deductRates, heavySurcharge };
+
 /**
  * 양도소득세 및 지방소득세 계산
  *
@@ -297,6 +300,10 @@ export function calcSaleIncomeTax(
   if (totalTax1 !== 0 || totalTax2 !== 0) {
     if (totalTax1 > totalTax2) { chosenTax = totalTax1; finalRate = r1; finalDc = 0; }
     else                        { chosenTax = totalTax2; finalRate = r2; finalDc = dc2; }
+    // §104① 후단: 하나의 자산이 둘 이상의 세율에 해당하면 산출세액이 큰 것을 적용한다.
+    // 단기 단일세율 40%(토지·건물 1년 이상 2년 미만)는 과세표준이 약 13.2억을 넘으면
+    // 기본세율(최고 45%) 세액보다 작아지므로, 이때는 기본세율 세액을 쓴다.
+    if (baseTax > chosenTax) { chosenTax = baseTax; finalRate = baseR; finalDc = baseDc; }
   }
 
   // 미등기 양도: 다른 세율과 경합 없이 70% 단일세율

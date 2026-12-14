@@ -38,6 +38,7 @@ const PAGES = [
   { html: 'inherit-tax.html', btn: '#calcBtn' },
   { html: 'clearance-transfer.html', btn: '#calcBtn' },
   { html: 'building-price.html', btn: '#calcBtn' },
+  { html: 'transfer-report.html', report: true },
   { html: 'aggr-home.html' },
   { html: 'scenarios.html' },
   { html: 'rental-lessor.html' },
@@ -138,6 +139,30 @@ for (const spec of PAGES) {
         return document.querySelector('.print-hide, .print-target, .print-head') ? '인쇄 후 화면이 원래대로 돌아오지 않음' : '';
       });
       if (pr) note(spec.html, `인쇄: ${pr}`);
+    } else if (spec.report) {
+      // 양도세 신고서: 가상 예시 → 신고서 작성 → 전자신고 파일 생성까지, 그리고 개인정보 원칙 점검
+      const csp = await page.getAttribute('meta[http-equiv="Content-Security-Policy"]', 'content').catch(() => null);
+      if (!csp || !csp.includes("connect-src 'none'")) note(spec.html, "CSP(connect-src 'none')가 없음");
+      const reqs = [];
+      page.on('request', (r) => { if (!r.url().startsWith(base) && !/^(blob|data):/.test(r.url())) reqs.push(r.url()); });
+      await page.click('#demoBtn');
+      await page.click('#calcBtn');
+      await page.waitForTimeout(300);
+      const head = await page.textContent('#trResult .result-headline').catch(() => '');
+      if (!/납부할 세액/.test(head || '')) note(spec.html, '신고서 결과가 표시되지 않음');
+      if (await page.locator('#trResult .chk-list li.error').count()) note(spec.html, '가상 예시에서 점검 오류가 나옴');
+      const masked = await page.textContent('[data-pane="main"]');
+      if (!/\d{6}-\d\*{6}/.test(masked)) note(spec.html, '신고서 화면에서 주민등록번호가 가려지지 않음');
+      await page.click('#trTabs [data-tab="efile"]');
+      await page.click('#efileBtn');
+      await page.waitForTimeout(300);
+      const fname = await page.getAttribute('#efileLink', 'download').catch(() => null);
+      if (!/^\d{8}C116300\.01$/.test(fname || '')) note(spec.html, `전자신고 파일이 만들어지지 않음 (${await page.textContent('#efileOut').catch(() => '')})`);
+      const leak = await page.evaluate(() => ({ ls: localStorage.length, ss: sessionStorage.length, ck: document.cookie.length, url: location.search + location.hash }));
+      if (leak.ls || leak.ss || leak.ck || leak.url) note(spec.html, `브라우저 저장소·주소에 값이 남음 ${JSON.stringify(leak)}`);
+      if (reqs.length) note(spec.html, `외부 요청 ${reqs.length}건 — ${reqs[0]}`);
+      await page.click('#clearBtn');
+      if (await page.inputValue('#f_taxpayer_rrn') !== '') note(spec.html, '모두 지우기 후 주민등록번호가 남음');
     } else if (spec.expectSelector) {
       const n = await page.locator(spec.expectSelector).count();
       if (n < 1) note(spec.html, `${spec.expectSelector} 렌더링 0건`);
