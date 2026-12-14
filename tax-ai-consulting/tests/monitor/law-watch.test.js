@@ -141,10 +141,10 @@ describe('checkLawChanges', () => {
     expect(watch.sinceDate).toBe('2026-06-11');
     // 세법 동향 일지 기등록 항목이 프롬프트에 들어간다
     expect(client.messages.create.mock.calls[0][0].messages[0].content).toContain('이미 등록된 항목');
-    // 웹검색 도구 포함, 기본 허용 횟수 14회 (상수 9종 + 동향 4종, 독립 실행 기준)
+    // 웹검색 도구 포함, 기본 허용 횟수 16회 (상수 9종 + 규제지역 현황 + 동향 4종, 독립 실행 기준)
     const tool = client.messages.create.mock.calls[0][0].tools[0];
     expect(tool.type).toBe('web_search_20260209');
-    expect(tool.max_uses).toBe(14);
+    expect(tool.max_uses).toBe(16);
   });
 
   it('동향 감시 항목에는 kind·category·items 를 붙이고, 상수 항목의 items 는 비운다', async () => {

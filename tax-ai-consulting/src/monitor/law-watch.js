@@ -62,6 +62,14 @@ export const ENGINE_ASSUMPTIONS = [
   { id: 'give_deduct_child_adult', label: '성년 자녀 증여재산공제 한도', value: `${(GIVE_DEDUCT.CHILD_ADULT / 1e4).toLocaleString('ko-KR')}만원`, where: 'constants.GIVE_DEDUCT.CHILD_ADULT', law: '상증세법 §53' },
   { id: 'temp_two_dispose', label: '일시적 2주택 종전주택 처분기한(양도세)', value: `${TEMP_TWO_DISPOSE_YEARS}년 (신규 취득일 현재 종전·신규 모두 조정지역이면 ${TEMP_TWO_ADJ_SALE_FROM} 이후 양도분 ${TEMP_TWO_DISPOSE_YEARS_ADJ}년)`, where: 'single-house-exempt.TEMP_TWO_DISPOSE_YEARS / TEMP_TWO_DISPOSE_YEARS_ADJ', law: '소득세법 시행령 §155①' },
   { id: 'independent_hh_age', label: '별도세대 인정 연령(시나리오 전제)', value: `${INDEPENDENT_HH_AGE}세`, where: 'constants.INDEPENDENT_HH_AGE', law: '소득세법 시행령 §152의3 등' },
+  // 규제지역 연혁 화면(regulated-areas.html)의 「현재 현황」 — 지정·해제·재지정(기간 연장)이 있으면 그 화면의 데이터(ADJ·TUG·SPEC·PERMIT)와 TODAY(확인 기준일)를 고친다
+  {
+    id: 'regulated_areas',
+    label: '규제지역 지정 현황 (조정대상지역·투기과열지구·투기지역·토지거래허가구역)',
+    value: '조정대상지역·투기과열지구 각 40곳 = 서울 25개구 + 경기 15곳(과천·광명·하남·의왕·구리, 성남 분당·수정·중원, 수원 영통·장안·팔달, 안양 동안, 용인 수지·기흥, 화성 동탄구) — 최종 변동 2026.7.1 지정 / 투기지역 4곳(서울 강남·서초·송파·용산) / 토지거래허가구역: 서울 전역+경기 12곳 아파트 등(국토부, ~2026.12.31), 강남3구·용산 아파트(서울시, ~2026.12.31), 압구정·여의도·목동·성수(~2027.4.26), 잠실·삼성·청담·대치 재건축 14개 단지(~2027.6.22), 화성 동탄구·용인 기흥구·구리 아파트(경기도, ~2027.12.31), 외국인 허가구역(~2027.8.25) — 추가 지정·해제·기간 연장 여부 확인',
+    where: 'src/web/static/regulated-areas.html (ADJ·TUG·SPEC·PERMIT 데이터, TODAY)',
+    law: '주택법 §63·§63의2, 소득세법 §104의2, 부동산 거래신고 등에 관한 법률 §10 (국토교통부·서울시·경기도 공고)',
+  },
 
   // ── 동향 감시 4종 — 발견 내용은 세법 동향 일지(law-updates-data.js)에 기록한다 ──
   {
@@ -245,7 +253,7 @@ export function parseFindings(text) {
  * @param {string} [options.asOfDate]     확인 기준일 (기본: 오늘). Date.now 미사용 위해 주입 권장.
  * @param {number} [options.lookbackDays] 동향 감시 기간(일). 기본 31 — 매월 1일 실행 기준 한 달치.
  * @param {Array}  [options.assumptions]  점검 대상 (기본: ENGINE_ASSUMPTIONS)
- * @param {number} [options.webSearchMaxUses] 웹검색 허용 횟수 (기본 14 — 상수 9종 + 동향 4종을 근거 있게 확인하려면 넉넉해야 함)
+ * @param {number} [options.webSearchMaxUses] 웹검색 허용 횟수 (기본 16 — 상수 9종 + 규제지역 현황 + 동향 4종을 근거 있게 확인하려면 넉넉해야 함)
  * @param {Array}  [options.knownUpdates] 이미 일지에 등록된 동향 (기본: law-updates-data.js 에서 감시기간+60일)
  * @param {object} [options.client] { model, maxTokens }
  * @returns {Promise<{asOfDate, sinceDate, summary, findings, reportText, usage}>}
@@ -258,7 +266,7 @@ export async function checkLawChanges(options = {}) {
     assumptions = ENGINE_ASSUMPTIONS,
     asOfDate = new Date().toISOString().slice(0, 10),
     lookbackDays = 31,
-    webSearchMaxUses = 14,
+    webSearchMaxUses = 16,
   } = options;
   const sinceDate = daysBefore(asOfDate, lookbackDays);
   const knownUpdates = options.knownUpdates ?? knownUpdatesSince(LAW_UPDATES, sinceDate);
