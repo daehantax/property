@@ -128,6 +128,16 @@ for (const spec of PAGES) {
       const visible = await page.isVisible('#result').catch(() => false);
       const txt = visible ? await page.textContent('#result').catch(() => '') : '';
       if (!visible || !txt.trim()) note(spec.html, '버튼 클릭 후 #result 가 비어 있음');
+      // 결과 인쇄(nav.js): 인쇄 준비 → 결과 패널만 남고 → 되돌리면 흔적이 없어야 한다
+      const pr = await page.evaluate(() => {
+        if (!window.TAX_PRINT) return 'TAX_PRINT 없음';
+        window.TAX_PRINT.prepare();
+        const t = document.querySelector('.print-target');
+        if (!t || !t.style.zoom) return '인쇄 준비 후 결과 패널(.print-target)이 잡히지 않음';
+        window.TAX_PRINT.restore();
+        return document.querySelector('.print-hide, .print-target, .print-head') ? '인쇄 후 화면이 원래대로 돌아오지 않음' : '';
+      });
+      if (pr) note(spec.html, `인쇄: ${pr}`);
     } else if (spec.expectSelector) {
       const n = await page.locator(spec.expectSelector).count();
       if (n < 1) note(spec.html, `${spec.expectSelector} 렌더링 0건`);

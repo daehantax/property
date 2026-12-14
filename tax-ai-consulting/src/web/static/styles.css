@@ -328,3 +328,45 @@ input[type="date"] { cursor: pointer; min-height: 42px; }
 .fx-head { background: var(--navy); }
 @media (max-width: 860px) { .nav-subtabs .in { padding: 0 16px; } }
 @media print { .topnav, .nav-subtabs, .link-box { display: none; } body { background: #fff; } .panel { box-shadow: none; } }
+
+/* ── 결과 인쇄 (nav.js 의 preparePrint 가 body.print-result 를 붙인다) ─────────────────
+   인쇄하는 동안에만 적용: 결과 패널(.print-target)만 남기고, A4 폭에 맞춘 뒤 zoom 으로 1쪽에 맞춘다. */
+.print-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
+.print-bar[hidden] { display: none; }
+.print-bar span { font-size: 13px; color: var(--ink-2, #5f7180); }
+.print-btn { padding: 8px 14px; border: 1px solid var(--navy); border-radius: 9px; background: #fff; color: var(--navy);
+  font-size: 14px; font-weight: 700; cursor: pointer; font-family: inherit; }
+.print-btn:hover { background: var(--navy); color: #fff; }
+.print-head { display: none; }
+body.print-result .print-hide,
+body.print-result .print-bar,
+body.print-result .report-actions,
+body.print-result .btn-print,
+body.print-result #printBtn,
+body.print-result dialog:not([open]) { display: none !important; }
+body.print-result { background: #fff !important; margin: 0 !important; padding: 0 !important; min-width: 0 !important; }
+body.print-result .print-target, body.print-result .print-target * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body.print-result .print-target { box-sizing: border-box; margin: 0 !important; padding: 0 !important; border: none !important;
+  box-shadow: none !important; min-height: 0 !important; max-width: none !important; background: #fff !important; float: none !important; }
+/* 결과 패널의 조상들: 여백·폭 제한·flex 배치를 풀어 종이 왼쪽 위에서 시작하게 한다 */
+body.print-result :has(> .print-target), body.print-result :has(.print-target):not(.print-target) {
+  display: block !important; margin: 0 !important; padding: 0 !important; max-width: none !important; width: auto !important;
+  border: none !important; box-shadow: none !important; min-height: 0 !important; background: #fff !important; }
+body.print-result .print-head { display: flex; justify-content: space-between; align-items: baseline;
+  border-bottom: 2px solid #123a54; padding-bottom: 6px; margin-bottom: 10px; }
+body.print-result .print-head b { font-size: 18px; color: #123a54; }
+body.print-result .print-head span { font-size: 12px; color: #5f7180; }
+body.print-result .print-target #result { display: block !important; }
+body.print-result .notice-wrap, body.print-result .rsec, body.print-result .scroll { overflow: visible !important; }
+body.print-result .fx-btn { text-decoration: none; color: inherit; cursor: default; }
+body.print-result .fx-btn::after { content: none; }
+body.print-result .result-headline, body.print-result tr, body.print-result .lawref, body.print-result .disclaimer { break-inside: avoid; }
+@media print { @page { size: A4; margin: 10mm; } }
+/* 인쇄 때는 줄 간격·표 칸 여백을 줄여 1쪽에 더 많이 담는다 */
+body.print-result .print-target { line-height: 1.4 !important; }
+body.print-result .print-target th, body.print-result .print-target td { padding-top: 3px !important; padding-bottom: 3px !important; line-height: 1.35 !important; }
+body.print-result .print-target p, body.print-result .print-target ul, body.print-result .print-target ol { margin-top: 4px !important; margin-bottom: 4px !important; }
+body.print-result .print-target li { margin-top: 0 !important; margin-bottom: 0 !important; line-height: 1.4 !important; }
+body.print-result .print-target h2, body.print-result .print-target h3, body.print-result .print-target h4 { margin-top: 10px !important; margin-bottom: 4px !important; }
+body.print-result .print-target .result-headline { padding: 10px 14px !important; margin-bottom: 8px !important; }
+body.print-result .print-target .result-headline .amount { font-size: 28px !important; }

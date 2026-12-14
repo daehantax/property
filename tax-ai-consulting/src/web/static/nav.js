@@ -280,7 +280,110 @@
     box.appendChild(sec);
   }
 
+  // ─────────────────────────────────────────────────────────────────────────
+  // 결과 인쇄 (모든 계산기·판정기 공통)
+  //   결과가 화면에 나오면 결과 위에 「🖨 결과 인쇄 / PDF 저장」 버튼을 붙인다.
+  //   인쇄할 때는 입력 폼·메뉴를 숨기고 결과만, 가능하면 A4 1쪽에 맞게 축소해서 찍는다.
+  //   (브라우저 메뉴의 인쇄(Ctrl+P)로 찍어도 똑같이 동작한다 — beforeprint 이벤트에서 처리)
+  //
+  //   동작 순서
+  //     1) beforeprint: 결과 패널만 남기고 나머지 형제 요소에 .print-hide 를 붙인다
+  //     2) 결과 패널 폭을 A4 인쇄 폭(190mm)으로 놓고 높이를 재서, 1쪽(277mm)을 넘으면
+  //        zoom 을 5%씩 줄여 가며 맞춘다 (글자가 너무 작아지지 않게 60%까지만)
+  //     3) afterprint: 붙였던 클래스·스타일을 모두 되돌린다
+  // ─────────────────────────────────────────────────────────────────────────
+  const MM = 96 / 25.4;                       // 1mm = 3.78 CSS px
+  const PAGE_W = Math.floor(190 * MM);        // A4 210mm − 좌우 여백 10mm×2
+  const PAGE_H = Math.floor(277 * MM) - 16;   // A4 297mm − 상하 여백 10mm×2 (오차 여유 16px)
+  const MIN_ZOOM = 0.6;
+  let printState = null;
+
+  const resultBox = () => document.getElementById('result');
+  const resultShown = (el) => !!el && el.style.display !== 'none' && el.innerHTML.trim() !== '' && el.offsetParent !== null;
+  const printPanel = (el) => el.closest('.panel') || el;
+
+  function pageTitle() {
+    const active = document.querySelector('.nav-tool.active');
+    return (active ? active.textContent : document.title.split('—')[0]).trim();
+  }
+
+  function preparePrint() {
+    const res = resultBox();
+    if (printState || !resultShown(res)) return;       // 결과가 없으면 평소처럼 페이지 전체를 인쇄
+    const panel = printPanel(res);
+    const hidden = [];
+    // 결과 패널의 조상들을 따라 올라가며, 형제 요소를 모두 숨긴다
+    for (let el = panel; el && el !== document.body; el = el.parentElement) {
+      for (const sib of el.parentElement.children) {
+        if (sib !== el && !/^(SCRIPT|STYLE|LINK)$/.test(sib.tagName)) { sib.classList.add('print-hide'); hidden.push(sib); }
+      }
+    }
+    // 머리말: 계산기 이름 + 출력일 (페이지가 자체 보고서 머리말(.report-head)을 갖고 있으면 생략)
+    let head = null;
+    if (!panel.querySelector('.report-head')) {
+      head = document.createElement('div');
+      head.className = 'print-head';
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      head.innerHTML = `<b>${esc(pageTitle())}</b><span>출력일 ${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}</span>`;
+      panel.insertBefore(head, panel.firstChild);
+    }
+    // 접힌 상세(details)는 펼쳐서 찍는다
+    const opened = [...panel.querySelectorAll('details:not([open])')];
+    opened.forEach((d) => { d.open = true; });
+
+    document.body.classList.add('print-result');
+    panel.classList.add('print-target');
+    // 1쪽 맞춤: zoom z 일 때 실제 폭이 PAGE_W 가 되도록 폭을 PAGE_W / z 로 넓혀 가며 높이를 잰다
+    // zoom 을 실제로 걸어 본 뒤 화면상 높이(getBoundingClientRect — zoom 이 반영된 값)를 잰다
+    const fit = (zoom) => {
+      panel.style.width = `${Math.floor(PAGE_W / zoom)}px`;
+      panel.style.zoom = String(zoom);
+      return panel.getBoundingClientRect().height <= PAGE_H;
+    };
+    let z = 1;
+    while (!fit(z) && z > MIN_ZOOM + 1e-9) z = Math.round((z - 0.05) * 100) / 100;   // 60%에서도 넘치면 여러 쪽으로 나뉜다
+    printState = { panel, hidden, head, opened };
+  }
+
+  function restorePrint() {
+    if (!printState) return;
+    const { panel, hidden, head, opened } = printState;
+    hidden.forEach((el) => el.classList.remove('print-hide'));
+    opened.forEach((d) => { d.open = false; });
+    if (head) head.remove();
+    panel.classList.remove('print-target');
+    panel.style.width = '';
+    panel.style.zoom = '';
+    document.body.classList.remove('print-result');
+    printState = null;
+  }
+
+  function initPrint() {
+    const res = resultBox();
+    if (!res) return;
+    window.addEventListener('beforeprint', preparePrint);
+    window.addEventListener('afterprint', restorePrint);
+    window.TAX_PRINT = { prepare: preparePrint, restore: restorePrint };     // 테스트·디버깅용
+
+    // 결과가 보일 때만 버튼을 보여 준다. 자체 인쇄 버튼이 있는 페이지는 버튼을 또 만들지 않는다.
+    const panel = printPanel(res);
+    const bar = document.createElement('div');
+    bar.className = 'print-bar';
+    bar.hidden = true;
+    bar.innerHTML = '<button type="button" class="print-btn">🖨 결과 인쇄 / PDF 저장</button><span>입력 화면은 빼고 결과만 A4 1쪽에 맞춰 인쇄합니다</span>';
+    bar.querySelector('button').addEventListener('click', () => window.print());
+    res.parentElement.insertBefore(bar, res);
+    const sync = () => {
+      const own = panel.querySelector('#printBtn, .btn-print');
+      bar.hidden = !resultShown(res) || !!own;
+    };
+    new MutationObserver(sync).observe(res, { childList: true, attributes: true, attributeFilter: ['style'] });
+    sync();
+  }
+
   function init() {
+    initPrint();
     document.querySelectorAll('nav.topnav').forEach(render);
     document.querySelectorAll('.tool-hub').forEach(renderHub);
     renderGroupView();
