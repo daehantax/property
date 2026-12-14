@@ -277,6 +277,9 @@ export function buildTransferEfile({ ret, input, efile }) {
   const exempt = s1.isExemptHouse;
   const pc = (y) => String(Math.min(Math.max(Math.trunc(y), 0), 10)).padStart(2, '0');
   const rows07 = form.sch3 && s1.acqType === 'actual' ? form.sch3.rows : [];
+  if (form.sch3 && s1.acqType !== 'actual' && s1.l14 > 0 && /단서/.test(s1.expenseBasis || '')) {
+    warnings.push('환산취득가액에 「자본적 지출액 + 양도비」를 필요경비로 쓴 신고입니다(§97② 단서). 파일에는 필요경비 합계만 들어가고 항목별 명세(07)는 넣지 않았으니, 홈택스 내용검증에서 명세를 요구하면 화면에서 직접 입력하세요.');
+  }
   if (s1.l12 > 9_999_999_999_999 || s1.l11 > 9_999_999_999_999) errors.push('금액이 13자리를 넘습니다.');
   push('05', {
     일련번호: '000001',

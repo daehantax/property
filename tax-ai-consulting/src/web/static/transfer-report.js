@@ -45,6 +45,7 @@ const blank = () => ({
 let S = blank();
 let dirty = false;
 let lastRet = null;
+let lastFileUrl = null;
 let printMask = true;
 
 // ── 입력 칸 정의 ─────────────────────────────────────────────────────────────
@@ -158,7 +159,9 @@ const SECTIONS = [
 
 // ── 입력 화면 그리기 ─────────────────────────────────────────────────────────
 const SAFE = 'autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other"';
-const moneyText = (v) => { const d = String(v ?? '').replace(/[^\d-]/g, ''); return d && d !== '-' ? Number(d).toLocaleString('ko-KR') : ''; };
+/** 금액 문자열 정리: 숫자만 남기고, 맨 앞의 − 만 부호로 인정한다 (기신고 양도차손처럼 음수가 필요한 칸이 있다) */
+const moneyRaw = (v) => { const t = String(v ?? '').trim(); const d = t.replace(/\D/g, ''); return (t.startsWith('-') ? '-' : '') + d; };
+const moneyText = (v) => { const r = moneyRaw(v); if (r === '' ) return ''; if (r === '-') return '-'; return (r.startsWith('-') ? '-' : '') + Number(r.replace('-', '')).toLocaleString('ko-KR'); };
 
 function fieldHtml(f) {
   const v = get(S, f.p);
@@ -239,12 +242,44 @@ function onInput(e) {
   let v;
   if (t === 'check') v = el.checked;
   else if (t === 'money') {
-    v = el.value.replace(/[^\d-]/g, '');
+    v = moneyRaw(el.value);
     if (e.type === 'input') { const pos = el.value.length - el.selectionStart; el.value = moneyText(v); const np = Math.max(el.value.length - pos, 0); el.setSelectionRange(np, np); }
   } else v = el.value;
   set(S, p, v);
   dirty = true;
-  if (e.type === 'change' && (RERENDER.has(p) || el.dataset.rerender)) renderForm();
+  resetResult(true);
+  if (e.type === 'change' && (RERENDER.has(p) || el.dataset.rerender)) rerenderKeepingFocus(p);
+}
+
+/**
+ * 입력 화면을 다시 그리되, 그 사이 옮겨 간 포커스(Tab·클릭)를 돌려준다.
+ * Tab 으로 바로 다음 칸에 가 있었는데 그 사이에 새 칸이 생겼으면(예: 감면세액 → 감면 종류) 새 칸으로 보낸다.
+ */
+function rerenderKeepingFocus(changed) {
+  const order = () => [...document.querySelectorAll('#trForm [data-p]')].filter((n) => !n.disabled).map((n) => n.dataset.p);
+  const nextOf = (key) => { const o = order(); const k = o.indexOf(key); return k >= 0 ? o[k + 1] : null; };
+  const nextBefore = nextOf(changed);
+  setTimeout(() => {
+    const a = document.activeElement;
+    let key = a && a.dataset ? a.dataset.p : null;
+    renderForm();
+    if (key && key === nextBefore && key !== changed) key = nextOf(changed) || key;
+    if (key) { const n = $(`#trForm [data-p="${key}"]`); if (n) n.focus(); }
+  }, 0);
+}
+
+/**
+ * 계산 결과를 지운다. 입력이 바뀐 뒤 옛 결과로 인쇄하거나 파일을 만드는 일을 막는다.
+ * @param {boolean} stale true 면 「입력이 바뀌었다」는 안내를 남긴다
+ */
+function resetResult(stale) {
+  if (lastFileUrl) { URL.revokeObjectURL(lastFileUrl); lastFileUrl = null; }
+  const box = $('#trResult');
+  if (!lastRet && (stale || !box.innerHTML)) return;
+  lastRet = null;
+  if (stale) {
+    box.innerHTML = '<div class="panel"><ul class="chk-list"><li class="warn"><b>입력이 바뀌어 이전 결과를 지웠습니다.</b> 「신고서 작성하기」를 다시 눌러 주세요.</li></ul></div>';
+  } else { box.innerHTML = ''; box.hidden = true; }
 }
 
 // ── 결과 그리기 ──────────────────────────────────────────────────────────────
@@ -253,12 +288,17 @@ function collect() {
   const manual = {};
   if (String(a.penFile).trim() !== '') manual.file = a.penFile;
   if (String(a.penPay).trim() !== '') manual.pay = a.penPay;
-  return {
+  // 화면에서 숨겨진 칸의 값은 계산에 넣지 않는다
+  const convOk = ['converted', 'appraisal'].includes(S.amounts.acqType);
+  // 계산 시점의 입력을 통째로 복사해 둔다(이후 입력을 고쳐도 이 결과와 섞이지 않게)
+  return structuredClone({
     filing: { ...S.filing, byAgent: byAgent() },
     taxpayer: S.taxpayer, agent: S.agent, buyers: S.buyers, asset: S.asset, amounts: S.amounts,
     house: { ...S.house, isAdj: Number(S.house.isAdj) },
-    adjust: { ...a, penaltyManual: manual, installment: String(a.installment).trim().toLowerCase() === 'max' || a.installment === '한도' ? 'max' : a.installment },
-  };
+    adjust: { ...a, penaltyManual: lateOrAmended() ? manual : {}, convertedPenaltyBase: convOk ? a.convertedPenaltyBase : '',
+      installment: String(a.installment).trim().toLowerCase() === 'max' || a.installment === '한도' ? 'max' : a.installment },
+    efile: { ...S.efile, writtenDate: S.filing.filingDate },
+  });
 }
 
 const row = (label, v, cls = 'n') => `<tr><th>${label}</th><td class="${cls}">${v}</td></tr>`;
@@ -502,14 +542,13 @@ function doPrint(mask) {
 }
 
 // ── 전자신고 파일 ────────────────────────────────────────────────────────────
-let lastFileUrl = null;
 function makeEfile() {
   const out = $('#efileOut');
   if (!lastRet) return;
   const { ret, input } = lastRet;
   let ef;
   try {
-    ef = buildTransferEfile({ ret, input, efile: { ...S.efile, writtenDate: S.filing.filingDate } });
+    ef = buildTransferEfile({ ret, input, efile: input.efile });
   } catch (e) { ef = { ok: false, errors: [e.message], warnings: [] }; }
   if (lastFileUrl) { URL.revokeObjectURL(lastFileUrl); lastFileUrl = null; }
   const list = (arr, cls) => arr.map((t) => `<li class="${cls}">${esc(t)}</li>`).join('');
@@ -549,14 +588,38 @@ export async function decryptState(text, password) {
 }
 const msg = (t) => { $('#toolMsg').textContent = t; };
 
+/**
+ * 불러온 내용을 빈 양식의 틀에 맞춰 넣는다. 틀에 없는 항목·형이 다른 값은 버린다
+ * (옛 버전 파일이나 손댄 파일을 열어도 화면이 깨지지 않게).
+ */
+export function mergeState(base, st) {
+  const plain = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+  const prim = (x) => ['string', 'number', 'boolean'].includes(typeof x);
+  const walk = (b, v) => {
+    if (!plain(v)) return b;
+    for (const k of Object.keys(b)) {
+      if (plain(b[k])) b[k] = walk(b[k], v[k]);
+      else if (Array.isArray(b[k])) { /* 목록은 아래에서 따로 */ } else if (prim(v[k])) b[k] = v[k];
+    }
+    return b;
+  };
+  const out = walk(base, st);
+  const rows = (arr, keys) => (Array.isArray(arr) ? arr.filter(plain).slice(0, 50).map((r) => Object.fromEntries(keys.filter((k) => prim(r[k])).map((k) => [k, r[k]]))) : null);
+  const buyers = rows(st?.buyers, ['name', 'rrn', 'shareNum', 'shareDen', 'relation']);
+  if (buyers && buyers.length) out.buyers = buyers.map((b) => ({ name: '', rrn: '', shareNum: 1, shareDen: 1, relation: 'ZA', ...b }));
+  const sch3 = rows(st?.amounts?.sch3, ['key', 'amount', 'vendor', 'bizNo', 'payDate', 'evidence']);
+  if (sch3) out.amounts.sch3 = sch3.filter((r) => SCH3_ITEMS.some((it) => it.key === r.key)).map((r) => ({ amount: '', ...r }));
+  return out;
+}
+
 /** 암호 입력 창 — 글자가 화면에 보이지 않도록 password 칸을 쓴다. 취소하면 null */
 function askPassword(title, twice) {
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
     dlg.style.cssText = 'border:1px solid #99a;border-radius:12px;padding:20px;max-width:360px;width:90%';
     dlg.innerHTML = `<form method="dialog"><b style="display:block;margin-bottom:10px">${esc(title)}</b>
-      <input type="password" id="pw1" autocomplete="new-password" placeholder="암호 (8자 이상)" style="width:100%;padding:9px;margin-bottom:8px">
-      ${twice ? '<input type="password" id="pw2" autocomplete="new-password" placeholder="암호 한 번 더" style="width:100%;padding:9px;margin-bottom:8px">' : ''}
+      <input type="password" id="pw1" autocomplete="off" placeholder="암호 (8자 이상)" style="width:100%;padding:9px;margin-bottom:8px">
+      ${twice ? '<input type="password" id="pw2" autocomplete="off" placeholder="암호 한 번 더" style="width:100%;padding:9px;margin-bottom:8px">' : ''}
       <div id="pwMsg" style="color:#b03a2e;font-size:13px;min-height:18px"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
         <button type="button" class="btn-sub" id="pwCancel">취소</button><button type="submit" class="btn-primary" style="padding:8px 18px">확인</button></div></form>`;
@@ -593,8 +656,8 @@ async function loadEncrypted(file) {
   if (pw === null) return;
   try {
     const st = await decryptState(text, pw);
-    S = { ...blank(), ...st };
-    renderForm(); $('#trResult').hidden = true; lastRet = null; dirty = false;
+    S = mergeState(blank(), st);
+    renderForm(); resetResult(false); dirty = false;
     msg('불러왔습니다.');
   } catch { msg('열지 못했습니다. 암호가 틀렸거나 파일이 손상되었습니다.'); }
 }
@@ -607,6 +670,8 @@ function fakeRrn(front, g, mid) {
   return `${d}${(11 - (sum % 11)) % 10}`;
 }
 function fillDemo() {
+  if (dirty && !window.confirm('지금 입력한 내용이 지워집니다. 가상 예시로 바꿀까요?')) return;
+  resetResult(false);
   S = blank();
   Object.assign(S.taxpayer, { name: '가상양도인', rrn: fakeRrn('700230', 1, '00000'), phone: '0200000000', address: '서울특별시 종로구 가상로 1 (가상동)' });
   Object.assign(S.agent, { name: '가상세무사', bizNo: '0000000000', mgmtNo: 'T00000', phone: '0200000000' });
@@ -638,10 +703,10 @@ function init() {
       const el = document.getElementById(t.dataset.peek);
       el.classList.remove('secret');
       setTimeout(() => el.classList.add('secret'), 4000);   // 4초 뒤 다시 가린다
-    } else if (t.id === 'addBuyer') { S.buyers.push({ name: '', rrn: '', shareNum: 1, shareDen: 1, relation: 'ZA' }); renderForm(); }
-    else if (t.dataset.delBuyer !== undefined) { S.buyers.splice(Number(t.dataset.delBuyer), 1); renderForm(); }
-    else if (t.id === 'addExp') { S.amounts.sch3.push({ key: 'capRepair', amount: '' }); renderForm(); }
-    else if (t.dataset.delExp !== undefined) { S.amounts.sch3.splice(Number(t.dataset.delExp), 1); renderForm(); }
+    } else if (t.id === 'addBuyer') { S.buyers.push({ name: '', rrn: '', shareNum: 1, shareDen: 1, relation: 'ZA' }); dirty = true; resetResult(true); renderForm(); }
+    else if (t.dataset.delBuyer !== undefined) { S.buyers.splice(Number(t.dataset.delBuyer), 1); dirty = true; resetResult(true); renderForm(); }
+    else if (t.id === 'addExp') { S.amounts.sch3.push({ key: 'capRepair', amount: '' }); dirty = true; resetResult(true); renderForm(); }
+    else if (t.dataset.delExp !== undefined) { S.amounts.sch3.splice(Number(t.dataset.delExp), 1); dirty = true; resetResult(true); renderForm(); }
   });
   $('#calcBtn').addEventListener('click', () => { renderResult(); $('#trResult').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   $('#trResult').addEventListener('click', (e) => {
@@ -657,9 +722,9 @@ function init() {
   $('#loadFile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadEncrypted(f); });
   $('#clearBtn').addEventListener('click', () => {
     if (dirty && !window.confirm('입력한 내용을 모두 지울까요?')) return;
-    S = blank(); lastRet = null; dirty = false;
-    if (lastFileUrl) { URL.revokeObjectURL(lastFileUrl); lastFileUrl = null; }
-    renderForm(); $('#trResult').hidden = true; $('#trResult').innerHTML = '';
+    S = blank(); dirty = false;
+    resetResult(false);
+    renderForm();
     msg('모두 지웠습니다.');
   });
   // 저장하지 않은 입력이 있으면 창을 닫기 전에 한 번 묻는다

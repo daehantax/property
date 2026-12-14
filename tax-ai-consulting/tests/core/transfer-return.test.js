@@ -92,6 +92,53 @@ describe('buildTransferReturn — 양도소득세 신고서 (별지 제84호서�
     expect(r.form.main.l18).toBe(120_980_000 + 16_937_200 + 1_596_936);
   });
 
+  it('기한 후 1개월 이내: 기한 11.30 → 12.31 신고까지 50% 감면 (기간은 기한 다음 날부터)', () => {
+    const on = buildTransferReturn(bookCase({ filing: { type: 'late', filingDate: '2026-12-31', payDate: '2026-12-31' } }));
+    expect(on.form.main.l16.file).toBe(12_098_000);     // 120,980,000 × 20% × 50%
+    const after = buildTransferReturn(bookCase({ filing: { type: 'late', filingDate: '2027-01-01', payDate: '2027-01-01' } }));
+    expect(after.form.main.l16.file).toBe(16_937_200);  // 30% 감면 구간
+  });
+
+  it('수정신고 1개월 이내 90% 감면: 1원 오차 없이 계산', () => {
+    const r = buildTransferReturn(bookCase({ filing: { type: 'amended', filingDate: '2026-12-31', payDate: '2026-11-30' }, adjust: { prevTax: 50_000_000 } }));
+    expect(r.form.main.l16.file).toBe(709_800);         // 70,980,000 × 10% × 10%
+  });
+
+  it('산출세액은 정수 계산 (과표 91,671,300 × 35% − 15,440,000 = 16,644,955)', () => {
+    const r = buildTransferReturn(bookCase({
+      asset: { acquireDate: '2024-06-03' },
+      amounts: { salePrice: 464_171_300, acqType: 'actual', sch3: [{ key: 'buyPrice', amount: 370_000_000 }] },
+    }));
+    expect(r.form.main.l8).toBe(91_671_300);
+    expect(r.form.main.l10).toBe(16_644_955);
+  });
+
+  it('기한 후 신고인데 신고일이 기한 이내면 오류', () => {
+    const r = buildTransferReturn(bookCase({ filing: { type: 'late', filingDate: '2026-10-20' } }));
+    expect(r.checks.some((c) => c.level === 'error' && c.field === 'filingDate')).toBe(true);
+  });
+
+  it('예정신고에는 가산세 직접 입력·환산 가산세(실지거래가액)가 섞이지 않는다', () => {
+    const r = buildTransferReturn(bookCase({ adjust: { penaltyManual: { file: 1_234_567, pay: 99 }, convertedPenaltyBase: 300_000_000 } }));
+    expect(r.form.main.l16.total).toBe(0);
+    expect(r.form.main.l18).toBe(120_960_000);
+  });
+
+  it('1세대1주택 지분 양도: 주택 전체 양도가액이 없으면 오류, 있으면 전체 가액으로 12억 판정', () => {
+    const o = { asset: { acquireDate: '2016-06-03', shareNum: 1, shareDen: 2 },
+      amounts: { salePrice: 1_000_000_000, acqType: 'actual', sch3: [{ key: 'buyPrice', amount: 500_000_000 }] } };
+    const none = buildTransferReturn(bookCase({ ...o, house: { isWvr: '1세대1주택', stayYears: 10 } }));
+    expect(none.checks.some((c) => c.level === 'error' && c.field === 'wholeSalePrice')).toBe(true);
+    const ok = buildTransferReturn(bookCase({ ...o, house: { isWvr: '1세대1주택', stayYears: 10, wholeSalePrice: 2_000_000_000 } }));
+    expect(ok.form.sch1.l15).toBe(200_000_000);         // 5억 × (20−12)/20
+    expect(ok.form.main.l10).toBe(4_365_000);           // (2억 × 20% − 250만 = 3,750만) × 15% − 126만
+  });
+
+  it('없는 날짜(2월 30일)·지분 0 은 오류', () => {
+    expect(buildTransferReturn(bookCase({ asset: { saleDate: '2026-02-30' } })).ok).toBe(false);
+    expect(buildTransferReturn(bookCase({ asset: { shareNum: 0, shareDen: 1 } })).checks.some((c) => c.level === 'error' && c.field === 'share')).toBe(true);
+  });
+
   it('분납: 2천만원 초과면 절반까지', () => {
     const r = buildTransferReturn(bookCase({ adjust: { installment: 'max' } }));
     expect(r.form.main.installmentMax).toBe(60_480_000);
@@ -113,6 +160,16 @@ describe('신고·납부기한', () => {
     expect(d.final).toBe('2027-05-31');
     expect(d.installmentDue).toBe('2027-02-01');        // 1.31(일) → 다음 평일
     expect(d.localDue).toBe('2027-02-01');
+  });
+  it('분납·지방소득세 기한: 2월 말 기한 → 4.30 / 연장된 기한에서 2개월', () => {
+    const d = filingDeadlines({ saleDate: '2024-12-10' });      // 기한 2025-02-28
+    expect(d.due).toBe('2025-02-28');
+    expect(d.installmentDue).toBe('2025-04-30');
+    expect(d.localDue).toBe('2025-04-30');
+    const e = filingDeadlines({ saleDate: '2025-03-15' });      // 5.31(토) → 6.2
+    expect(e.due).toBe('2025-06-02');
+    expect(e.installmentDue).toBe('2025-08-04');                // 8.2(토) → 8.4
+    expect(e.localDue).toBe('2025-07-31');
   });
   it('기한이 휴일이면 다음 평일', () => {
     expect(nextBusinessDay('2026-05-31')).toBe('2026-06-01');   // 일요일

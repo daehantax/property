@@ -137,12 +137,28 @@ const won = (v) => {
   return Number.isFinite(n) ? n : 0;
 };
 const pos = (v) => Math.max(won(v), 0);
-const isISO = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`));
+const isISO = (s) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s || ''))) return false;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;   // 2월 30일처럼 없는 날짜는 거른다
+};
 const toDate = (s) => new Date(`${s}T00:00:00Z`);
 const iso = (d) => d.toISOString().slice(0, 10);
 const addDays = (s, n) => iso(new Date(toDate(s).getTime() + n * 86_400_000));
 const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 86_400_000);
 const digits = (s) => String(s ?? '').replace(/\D/g, '');
+
+/**
+ * 「기한이 지난 후 n개월 이내」의 마지막 날.
+ * 기간은 기한 다음 날부터 세고(초일 불산입), 그 날로부터 n개월 뒤 해당일의 전날에 끝난다 (국세기본법 §4 → 민법 §157·§160).
+ * 예) 기한 11.30 → 12.1 부터 1개월 → 12.31 까지
+ */
+function periodEnd(due, n) {
+  return addDays(addMonths(addDays(due, 1), n), -1);
+}
+/** 금액 × 백분율 (정수 계산 — 0.9·0.24 같은 소수 곱셈의 1원 오차를 없앤다) */
+const pctOf = (amount, pct) => Math.floor((amount * pct) / 100);
+const pctInt = (rate) => Math.round(rate * 100);
 
 /** 해당 월의 말일 (m: 1~12, 넘치면 다음 해로) */
 function endOfMonth(y, m) {
@@ -220,15 +236,17 @@ export function filingDeadlines(p) {
   const type = p.filingType || 'preliminary';
   const base = type === 'final' ? 'final' : type === 'preliminary' ? 'preliminary' : (p.baseReturn || 'preliminary');
   const due = base === 'final' ? final : prelim;
-  const dueRaw = base === 'final' ? finalRaw : prelimRaw;
+  // 개인지방소득세: 소득세 신고기한에 2개월을 더한 날 (지방세법 §103의5) — 소득세 기한이 항상 말일이라 2개월 뒤 말일
+  const [ry, rm] = (base === 'final' ? finalRaw : prelimRaw).split('-').map(Number);
+  const localRaw = endOfMonth(ry, rm + 2);
   return {
     taxYear: y,
     preliminary: prelim,
     final,
     finalStart: `${y + 1}-05-01`,
     due,                                             // 이 신고의 법정 신고·납부기한
-    installmentDue: nextBusinessDay(addMonths(dueRaw, 2)),   // 분납기한 (납부기한 후 2개월)
-    localDue: nextBusinessDay(addMonths(dueRaw, 2)),         // 개인지방소득세 신고·납부기한
+    installmentDue: nextBusinessDay(periodEnd(due, 2)),      // 분납기한 (납부기한이 지난 후 2개월 이내 — 소득세법 §112)
+    localDue: nextBusinessDay(localRaw),                     // 개인지방소득세 신고·납부기한
     basis: base,
     note: '기한이 토요일·일요일·양력 공휴일·근로자의 날이면 다음 평일로 계산했습니다. 설·추석 연휴, 대체·임시공휴일은 반영하지 않으므로 달의 말일이 연휴에 걸리면 직접 확인하세요.',
   };
@@ -300,21 +318,21 @@ export function buildSchedule3(rows = []) {
 
 // ── 가산세 ──────────────────────────────────────────────────────────────────
 
-/** 기한후신고 무신고가산세 감면율 (국세기본법 §48②2호) */
+/** 기한후신고 무신고가산세 감면율 % (국세기본법 §48②2호) */
 function lateReduction(due, filingDate) {
-  if (filingDate <= addMonths(due, 1)) return 0.5;
-  if (filingDate <= addMonths(due, 3)) return 0.3;
-  if (filingDate <= addMonths(due, 6)) return 0.2;
+  if (filingDate <= periodEnd(due, 1)) return 50;
+  if (filingDate <= periodEnd(due, 3)) return 30;
+  if (filingDate <= periodEnd(due, 6)) return 20;
   return 0;
 }
-/** 수정신고 과소신고가산세 감면율 (국세기본법 §48②1호) */
+/** 수정신고 과소신고가산세 감면율 % (국세기본법 §48②1호) */
 function amendReduction(due, filingDate) {
-  if (filingDate <= addMonths(due, 1)) return 0.9;
-  if (filingDate <= addMonths(due, 3)) return 0.75;
-  if (filingDate <= addMonths(due, 6)) return 0.5;
-  if (filingDate <= addMonths(due, 12)) return 0.3;
-  if (filingDate <= addMonths(due, 18)) return 0.2;
-  if (filingDate <= addMonths(due, 24)) return 0.1;
+  if (filingDate <= periodEnd(due, 1)) return 90;
+  if (filingDate <= periodEnd(due, 3)) return 75;
+  if (filingDate <= periodEnd(due, 6)) return 50;
+  if (filingDate <= periodEnd(due, 12)) return 30;
+  if (filingDate <= periodEnd(due, 18)) return 20;
+  if (filingDate <= periodEnd(due, 24)) return 10;
   return 0;
 }
 export const LATE_PAYMENT_DAILY_RATE = 22 / 100_000;   // 2022.2.15 이후 1일 0.022%
@@ -419,6 +437,10 @@ export function buildTransferReturn(input) {
   const totalGain = salePrice - acquirePrice - otherExpense;
   let isWvr = isHouse && !unregistered ? (house.isWvr || '기타') : '기타';
   const wholeSalePrice = pos(house.wholeSalePrice) || salePrice;   // 지분 양도·부담부증여는 주택 전체 가액으로 12억 판정
+  const partial = (Number(asset.shareNum) || 1) < (Number(asset.shareDen) || 1) || !!filing.burdenGift;
+  if (isHouse && house.isWvr === '1세대1주택' && partial && pos(house.wholeSalePrice) <= 0) {
+    note('error', 'wholeSalePrice', '지분 양도·부담부증여의 1세대1주택은 「주택 전체 양도가액」을 입력해야 합니다. 12억원 초과 여부는 주택 전체 가액으로 판정합니다(소득세법 시행령 §156).');
+  }
   const heavy = isHeavy(kind, house, saleDate) && !unregistered;
   if (heavy && isWvr === '1세대1주택') {
     note('warn', 'isWvr', '1세대1주택 비과세와 다주택 중과를 함께 선택했습니다. 비과세 요건을 갖춘 주택이면 중과 주택수·조정대상지역 입력을 비우세요.');
@@ -463,24 +485,27 @@ export function buildTransferReturn(input) {
   // 세율: 해당하는 세율로 각각 계산해 가장 큰 산출세액을 적용한다 (§104① 후단, 서식 부표1 작성방법 1)
   const bracket = baseBracket(taxBase);
   const candidates = [];
-  const baseTax = Math.max(Math.floor(taxBase * bracket.baseR - bracket.baseDc), 0);
+  const baseTax = Math.max(pctOf(taxBase, pctInt(bracket.baseR)) - bracket.baseDc, 0);
   if (unregistered) {
-    candidates.push({ label: '미등기 양도 70%', rate: UNREGISTERED_RATE, dc: 0, tax: Math.floor(taxBase * UNREGISTERED_RATE), flat: true });
+    candidates.push({ label: '미등기 양도 70%', rate: UNREGISTERED_RATE, dc: 0, tax: pctOf(taxBase, pctInt(UNREGISTERED_RATE)), flat: true });
   } else {
     candidates.push({ label: `기본세율 ${Math.round(bracket.baseR * 100)}%`, rate: bracket.baseR, dc: bracket.baseDc, tax: baseTax, flat: false });
     const flat = isHouse ? (holdYears < 1 ? 0.7 : holdYears < 2 ? 0.6 : 0) : (holdYears < 1 ? 0.5 : holdYears < 2 ? 0.4 : 0);
-    if (flat) candidates.push({ label: `단기 보유 ${Math.round(flat * 100)}%`, rate: flat, dc: 0, tax: Math.floor(taxBase * flat), flat: true });
+    if (flat) candidates.push({ label: `단기 보유 ${Math.round(flat * 100)}%`, rate: flat, dc: 0, tax: pctOf(taxBase, pctInt(flat)), flat: true });
     if (heavy) {
       const r = bracket.baseR + heavySurcharge(Number(house.ownCount), 0);
-      candidates.push({ label: `다주택 중과 ${Math.round(r * 100)}% (기본세율 +${Math.round(heavySurcharge(Number(house.ownCount), 0) * 100)}%p)`, rate: r, dc: bracket.baseDc, tax: Math.max(Math.floor(taxBase * r - bracket.baseDc), 0), flat: false });
+      candidates.push({ label: `다주택 중과 ${Math.round(r * 100)}% (기본세율 +${Math.round(heavySurcharge(Number(house.ownCount), 0) * 100)}%p)`, rate: r, dc: bracket.baseDc, tax: Math.max(pctOf(taxBase, pctInt(r)) - bracket.baseDc, 0), flat: false });
     }
     if (kind === '비사업토지') {
       const r = bracket.baseR + NONBIZ_LAND_SURCHARGE;
-      candidates.push({ label: `비사업용 토지 ${Math.round(r * 100)}% (기본세율 +10%p)`, rate: r, dc: bracket.baseDc, tax: Math.max(Math.floor(taxBase * r - bracket.baseDc), 0), flat: false });
+      candidates.push({ label: `비사업용 토지 ${Math.round(r * 100)}% (기본세율 +10%p)`, rate: r, dc: bracket.baseDc, tax: Math.max(pctOf(taxBase, pctInt(r)) - bracket.baseDc, 0), flat: false });
     }
   }
   const applied = candidates.reduce((a, c) => (c.tax > a.tax ? c : a), candidates[0]);
   const computedTax = applied.tax;   // ⑩
+  if (!unregistered && candidates.length > 1 && applied === candidates[0] && candidates.some((c) => c.flat)) {
+    note('warn', 'rateCode', `단기 보유 단일세율보다 기본세율로 계산한 세액이 커서 기본세율(${applied.label})을 적용했습니다(§104① 후단). 세율구분 코드(${rateCode})는 단기 보유 코드 그대로이니, 홈택스가 계산한 산출세액이 ${applied.tax.toLocaleString('ko-KR')}원과 같은지 꼭 확인하세요.`);
+  }
 
   if (prevIncome !== 0 && (applied.flat || heavy || kind === '비사업토지')) {
     note('warn', 'prevIncome', '같은 해에 이미 신고한 양도소득이 있고 이번 자산이 단일세율·중과세율 대상이면 「자산별 세액 합계」와 「합산 기본세율 세액」 중 큰 쪽을 적용하는 비교과세(§104⑤)가 필요합니다. 여기서는 전체 과세표준에 이번 자산의 세율을 적용했으니 직접 검토하세요.');
@@ -511,30 +536,34 @@ export function buildTransferReturn(input) {
   if (type === 'late') {
     if (!filingDate) note('warn', 'filingDate', '기한 후 신고는 신고일을 입력해야 무신고가산세 감면과 납부지연가산세를 계산합니다.');
     const red = filingDate ? lateReduction(deadlines.due, filingDate) : 0;
-    penFile = Math.floor(Math.max(beforePenalty, 0) * 0.2 * (1 - red));
-    penaltyNotes.push(`무신고가산세 20%${red ? ` — 기한 후 ${red === 0.5 ? '1개월' : red === 0.3 ? '3개월' : '6개월'} 이내 신고로 ${Math.round(red * 100)}% 감면` : ''}`);
+    if (filingDate && filingDate <= deadlines.due) note('error', 'filingDate', `신고일(${filingDate})이 법정 신고기한(${deadlines.due}) 이내입니다. 기한 후 신고가 아니므로 신고 구분을 예정신고(또는 확정신고)로 바꾸세요.`);
+    penFile = Math.floor((Math.max(beforePenalty, 0) * 20 * (100 - red)) / 10_000);
+    penaltyNotes.push(`무신고가산세 20%${red ? ` — 기한 후 ${red === 50 ? '1개월' : red === 30 ? '3개월' : '6개월'} 이내 신고로 ${red}% 감면` : ''}`);
   } else if (type === 'amended') {
     if (!filingDate) note('warn', 'filingDate', '수정신고는 신고일을 입력해야 과소신고가산세 감면과 납부지연가산세를 계산합니다.');
     const red = filingDate ? amendReduction(deadlines.due, filingDate) : 0;
-    penFile = Math.floor(Math.max(beforePenalty, 0) * 0.1 * (1 - red));
-    penaltyNotes.push(`과소신고가산세 10%${red ? ` — ${Math.round(red * 100)}% 감면(수정신고 시기)` : ''}`);
+    penFile = Math.floor((Math.max(beforePenalty, 0) * 10 * (100 - red)) / 10_000);
+    penaltyNotes.push(`과소신고가산세 10%${red ? ` — ${red}% 감면(수정신고 시기)` : ''}`);
   }
   if ((type === 'late' || type === 'amended') && payDate && payDate > deadlines.due) {
     const days = daysBetween(deadlines.due, payDate);   // 납부기한 다음 날부터 납부일까지
-    penPay = Math.floor(Math.max(beforePenalty, 0) * days * LATE_PAYMENT_DAILY_RATE);
+    penPay = Math.floor((Math.max(beforePenalty, 0) * days * 22) / 100_000);
     penaltyNotes.push(`납부지연가산세 ${days}일 × 0.022%`);
   } else if ((type === 'preliminary' || type === 'final') && filingDate && filingDate > deadlines.due) {
     note('warn', 'filingDate', `신고일(${filingDate})이 법정 신고기한(${deadlines.due})을 지났습니다. 신고 구분을 「기한 후 신고」로 바꾸세요.`);
   }
   // 환산취득가액·감정가액 가산세 5% (신축·증축 후 5년 이내 양도 건물) — 「기장불성실 등」 칸
-  const convertedPenaltyBase = pos(adj.convertedPenaltyBase);
+  const convertedApplies = acqType === 'converted' || acqType === 'appraisal';
+  if (!convertedApplies && pos(adj.convertedPenaltyBase) > 0) note('warn', 'convertedPenaltyBase', '환산취득가액·감정가액 가산세는 취득가액 종류가 환산취득가액 또는 감정가액일 때만 해당하므로 계산에 넣지 않았습니다.');
+  const convertedPenaltyBase = convertedApplies ? pos(adj.convertedPenaltyBase) : 0;
   if (convertedPenaltyBase > 0) {
-    penBook = Math.floor(convertedPenaltyBase * 0.05);
+    penBook = pctOf(convertedPenaltyBase, 5);
     penaltyNotes.push('환산취득가액·감정가액 적용 가산세 5% (소득세법 §114의2)');
-    if (acqType !== 'converted' && acqType !== 'appraisal') note('warn', 'convertedPenaltyBase', '환산취득가액·감정가액 가산세는 취득가액 종류가 환산취득가액 또는 감정가액일 때만 해당합니다.');
   }
-  if (hasManual('file')) penFile = pos(manual.file);
-  if (hasManual('pay')) penPay = pos(manual.pay);
+  // 무신고·납부지연 가산세 직접 입력은 수정·기한 후 신고에만 쓴다 (예정·확정신고에 남은 값이 섞이지 않게)
+  const manualOk = type === 'late' || type === 'amended';
+  if (manualOk && hasManual('file')) penFile = pos(manual.file);
+  if (manualOk && hasManual('pay')) penPay = pos(manual.pay);
   if (hasManual('book')) penBook = pos(manual.book);
   if (type === 'amended' || type === 'late') {
     note('info', 'penalty', '가산세는 일반 무신고·과소신고 기준으로 자동 계산한 값입니다. 부당행위, 예정신고 무신고 후 확정신고 등 다른 감면·중과 사유가 있으면 가산세 직접 입력 칸에 고쳐 넣으세요.');
@@ -568,7 +597,9 @@ export function buildTransferReturn(input) {
   const assetCode = kind === '주택'
     ? (wholeSalePrice > SINGLE_HH_NONTAX_THRESHOLD ? ASSET_CODES.고가주택 : ASSET_CODES.일반주택)
     : kind === '건물' ? ASSET_CODES.기타건물 : ASSET_CODES.토지;
-  const shareNum = Math.max(Number(asset.shareNum) || 1, 0), shareDen = Math.max(Number(asset.shareDen) || 1, 1);
+  const blankOr = (v, d) => (v === undefined || v === null || String(v).trim() === '' ? d : Number(v));
+  const shareNum = blankOr(asset.shareNum, 1), shareDen = blankOr(asset.shareDen, 1);
+  if (!(shareNum > 0) || !(shareDen > 0)) note('error', 'share', '양도 지분의 분자·분모는 1 이상의 숫자여야 합니다.');
   if (shareNum > shareDen) note('error', 'share', '양도 지분의 분자가 분모보다 큽니다.');
   const round2 = (x) => Math.round(x * 100) / 100;
   const landArea = Math.max(Number(asset.landArea) || 0, 0), bldgArea = Math.max(Number(asset.bldgArea) || 0, 0);

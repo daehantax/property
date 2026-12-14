@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { encryptState, decryptState } from '../../src/web/static/transfer-report.js';
+import { encryptState, decryptState, mergeState } from '../../src/web/static/transfer-report.js';
 
 const root = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -55,5 +55,23 @@ describe('암호화 저장 (AES-GCM · PBKDF2)', () => {
   });
   it('저장할 때마다 다른 암호문 (salt·iv 무작위)', async () => {
     expect(await encryptState(state, 'pw-12345678')).not.toBe(await encryptState(state, 'pw-12345678'));
+  });
+});
+
+describe('저장 파일 불러오기 — 틀에 맞는 값만 받는다', () => {
+  const base = () => ({ taxpayer: { name: '', rrn: '' }, buyers: [{ name: '', rrn: '', shareNum: 1, shareDen: 1, relation: 'ZA' }],
+    amounts: { salePrice: '', sch3: [{ key: 'buyPrice', amount: '' }] }, efile: { taxpayerAddr: { lot: '' } } });
+  it('빠진 항목은 기본값, 모르는 항목·형이 다른 값은 버린다', () => {
+    const s = mergeState(base(), { taxpayer: { name: '가상', rrn: { x: 1 }, extra: 'x' }, buyers: 'oops', amounts: { salePrice: '100', sch3: [{ key: 'nope', amount: '1' }, { key: 'acqTax', amount: '5' }, 7] }, evil: '<img>' });
+    expect(s.taxpayer).toEqual({ name: '가상', rrn: '' });
+    expect(Array.isArray(s.buyers)).toBe(true);
+    expect(s.buyers.length).toBe(1);
+    expect(s.amounts.sch3).toEqual([{ key: 'acqTax', amount: '5' }]);
+    expect(s.efile.taxpayerAddr.lot).toBe('');
+    expect(s.evil).toBeUndefined();
+  });
+  it('null·엉뚱한 값을 열어도 빈 양식이 된다', () => {
+    expect(mergeState(base(), null)).toEqual(base());
+    expect(mergeState(base(), [1, 2])).toEqual(base());
   });
 });
