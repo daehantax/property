@@ -38,6 +38,7 @@
             { href: 'redev-transfer.html', label: '재건축·재개발 양도세 계산기' },
             { href: 'clearance-transfer.html', label: '개포래미안 청산금 (2019년 양도분)' },
           ] },
+        { href: 'transfer-report.html', label: '양도세 신고서·전자신고', desc: '별지 제84호서식 작성 · 홈택스 전자신고 파일 · 인적사항은 내 컴퓨터 안에서만 처리' },
         { href: 'regulated-areas.html', label: '규제지역 연혁', desc: '조정대상지역·투기과열지구·토지거래허가구역 연도별 지정·해제' },
       ],
     },

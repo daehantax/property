@@ -5,3 +5,8 @@ tuning-results/
 advisory-results/
 law-watch-results/
 dist/
+
+# 양도세 전자신고 파일·암호화 저장 파일 (주민등록번호가 들어 있음 — 절대 커밋 금지)
+*.01
+*.Y13
+*.yangdo

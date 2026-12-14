@@ -40,6 +40,7 @@ const PAGES = [
   { entry: 'inherit-tax.js', html: 'inherit-tax.html' },
   { entry: 'clearance-transfer.js', html: 'clearance-transfer.html' },
   { entry: 'building-price.js', html: 'building-price.html' },
+  { entry: 'transfer-report.js', html: 'transfer-report.html' },
 ];
 const ASSETS = ['styles.css', 'nav.js'];   // nav.js: 모든 페이지 공통 상단 메뉴(세목별 그룹)
 const HTML_ONLY = ['aggr-home.html', 'rental-lessor.html', 'regulated-areas.html'];   // JS 없이 HTML만 복사하는 페이지
@@ -60,6 +61,11 @@ await build({
 for (const p of PAGES) fs.copyFileSync(path.join(staticDir, p.html), path.join(dist, p.html));
 for (const h of HTML_ONLY) fs.copyFileSync(path.join(staticDir, h), path.join(dist, h));
 for (const a of ASSETS) fs.copyFileSync(path.join(staticDir, a), path.join(dist, a));
+
+// 개인정보를 다루는 페이지(transfer-report.html)는 외부 서버에 아무것도 요청하지 않는다.
+// 공통 styles.css 의 외부 글꼴(@import) 줄만 뺀 사본을 만들어 그 페이지가 쓴다.
+fs.writeFileSync(path.join(dist, 'styles-local.css'),
+  fs.readFileSync(path.join(staticDir, 'styles.css'), 'utf8').replace(/^@import\s+url\([^)]*\);?\s*$/gm, ''));
 
 // 캐시 무효화: HTML 이 참조하는 JS·CSS 에 내용 해시를 붙인다 (예: inherit-tax.js?v=3f2a9c1b).
 // GitHub Pages 는 파일을 10분간 캐시하므로, 배포 직후 브라우저가 「새 HTML + 옛 JS」를 섞어 받아
