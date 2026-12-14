@@ -132,6 +132,7 @@ export function buildTransferEfile({ ret, input, efile }) {
   }
   if (tp.foreigner || tp.nonResident) errors.push('외국인·비거주자 신고는 변환파일로 만들지 않습니다(국가코드·거주지국 처리 미확인). 홈택스 화면에 직접 입력하세요.');
   if (m.l11 > 0 || m.l6 > 0) errors.push('감면이 있는 신고는 변환파일로 만들지 않습니다(감면종류 코드·감면신청서 처리 미확인). 홈택스 화면에 직접 입력하세요.');
+  if (ret.summary.rightReceived) errors.push('청산금을 지급받은 조합원입주권은 취득가액을 비율로 나누어 적으므로 변환파일로 만들지 않습니다. 「홈택스 입력 순서표」대로 홈택스 화면에 직접 입력하세요.');
   if (m.l12 > 0 || m.l13 > 0 || m.l14 > 0) errors.push('외국납부·원천징수·연금계좌 세액공제가 있는 신고는 홈택스 화면에 직접 입력하세요.');
   if (m.l16.total > 0) warnings.push('가산세가 있는 신고입니다. 홈택스 내용검증에서 가산세 금액이 맞는지 다시 확인하세요.');
 
@@ -330,7 +331,13 @@ export function buildTransferEfile({ ret, input, efile }) {
     '1세대1주택비과세_보유기간': exempt ? pc(s1.holdYears) : 'ZZ',
     '1세대1주택_비과세_거주기간': exempt ? pc(s1.stayYears) : 'ZZ',
   });
-  if (s1.landArea <= 0 && s1.bldgArea <= 0) errors.push('토지 또는 건물 면적을 입력하세요.');
+  if (s1.landArea <= 0 && s1.bldgArea <= 0) {
+    if (ret.summary.isRight) warnings.push('면적을 적지 않았습니다. 입주권·분양권도 분양계약서의 대지지분·전용면적을 적는 것이 안전합니다(홈택스 검증에서 면적을 요구할 수 있습니다).');
+    else errors.push('토지 또는 건물 면적을 입력하세요.');
+  }
+  if (ret.summary.isRight) {
+    warnings.push('조합원입주권·분양권 파일은 다른 프로그램 견본과 대조해 보지 못했습니다(자산종류 코드 24·25만 규격으로 확인). 홈택스 형식·내용검증 결과와 세액을 꼭 확인하고, 통과하지 않으면 「홈택스 입력 순서표」대로 화면에 입력하세요. 등기가 없는 분양권도 파일 규격상 등기목적·원인 칸은 채워집니다.');
+  }
 
   // ── 07 취득가액 및 필요경비 상세 ──
   rows07.forEach((r, i) => {

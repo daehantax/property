@@ -93,6 +93,20 @@ describe('buildTransferEfile — 홈택스 변환신고 파일', () => {
     expect(make({ adjust: { reductionTax: 1_000_000 } }).file.ok).toBe(false);
   });
 
+  it('분양권·입주권: 자산종류 24·25 로 파일 생성(견본 미대조 경고) · 청산금 수령 건은 거부', () => {
+    const p = make({ asset: { kind: '분양권', acquireDate: '2024-06-03', bldgArea: 0 }, amounts: { salePrice: 600_000_000, sch3: [{ key: 'buyPrice', amount: 400_000_000 }] } });
+    expect(p.file.ok).toBe(true);
+    expect(p.file.warnings.join()).toContain('견본');
+    expect(verifyTransferEfile(p.file.bytes).ok).toBe(true);
+    expect(JSON.stringify(describeTransferEfile(p.file.bytes))).toContain('"value":"25"');
+    const right = { memberType: 'original', approvalDate: '2022-03-10', appraisal: 900_000_000 };
+    const o = { asset: { kind: '입주권', acquireDate: '2010-05-01' }, amounts: { salePrice: 1_400_000_000, sch3: [{ key: 'buyPrice', amount: 400_000_000 }] } };
+    const paid = make({ ...o, right: { ...right, settle: 'paid', settleAmount: 100_000_000 } });
+    expect(paid.file.ok).toBe(true);
+    expect(verifyTransferEfile(paid.file.bytes, { expect: { computedTax: paid.ret.form.main.l10 } }).ok).toBe(true);
+    expect(make({ ...o, right: { ...right, settle: 'received', settleAmount: 100_000_000 } }).file.ok).toBe(false);
+  });
+
   it('필수 값이 없거나 형식이 틀리면 이유를 알려 준다', () => {
     expect(make({}, { userId: '' }).file.errors.join()).toContain('홈택스 사용자 ID');
     expect(make({}, { assetAddr: { bjdCode: '123', lot: '1' } }).file.errors.join()).toContain('법정동코드');

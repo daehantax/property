@@ -18,5 +18,6 @@ export const bookCase = (o = {}) => ({
     sch3: [{ key: 'buyPrice', amount: 300_000_000 }, { key: 'acqTax', amount: 70_000_000 }], ...o.amounts },
   house: { isWvr: '기타', stayYears: 0, ownCount: 1, isAdj: 0, ...o.house },
   adjust: { ...o.adjust },
+  right: o.right,
 });
 

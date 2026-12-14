@@ -34,6 +34,7 @@ const blank = () => ({
   amounts: { salePrice: '', acqType: 'actual', acqValue: '', stdSale: { bldg: '', land: '' }, stdAcq: { bldg: '', land: '' },
     sch3: [{ key: 'buyPrice', amount: '' }, { key: 'acqTax', amount: '' }, { key: 'acqLegalFee', amount: '' }, { key: 'saleBrokerFee', amount: '' }] },
   house: { isWvr: '기타', stayYears: 0, ownCount: 1, isAdj: '0', wholeSalePrice: '', withRight: false, landtradeApply: false, isNewAdj: false },
+  right: { memberType: 'original', approvalDate: '', appraisal: '', settle: 'none', settleAmount: '', preOther: '', exempt: false, stayYears: 0, wholeSalePrice: '' },
   adjust: { prevIncome: '', prevTax: '', reductionTax: '', reductionKind: '', ruralBase: '', convertedPenaltyBase: '',
     penFile: '', penPay: '', installment: '' },
   efile: { userId: '', variant: 'office', stdKind: '',
@@ -51,9 +52,12 @@ let printMask = true;
 // ── 입력 칸 정의 ─────────────────────────────────────────────────────────────
 const opt = (o) => Object.entries(o).map(([value, v]) => ({ value, label: typeof v === 'string' ? v : v.label }));
 const isHouse = () => S.asset.kind === '주택';
+const isRight = () => S.asset.kind === '입주권' || S.asset.kind === '분양권';
+const isInway = () => S.asset.kind === '입주권';
+const isOriginal = () => isInway() && S.right.memberType !== 'successor';
 const byAgent = () => S.filing.byAgent === '1';
 const lateOrAmended = () => S.filing.type === 'late' || S.filing.type === 'amended';
-const notActual = () => S.amounts.acqType !== 'actual';
+const notActual = () => !isRight() && S.amounts.acqType !== 'actual';
 
 const SECTIONS = [
   { title: '① 신고 구분', fields: [
@@ -82,7 +86,7 @@ const SECTIONS = [
     { p: 'asset.acquireDate', label: '취득일', type: 'date' },
     { p: 'asset.saleCause', label: '양도 원인', type: 'select', options: ['매매', '수용', '협의매수', '교환', '공매', '경매', '부담부증여', '기타'].map((v) => ({ value: v, label: v })) },
     { p: 'asset.acquireCause', label: '취득 원인', type: 'select', options: ['매매', '상속', '증여', '신축', '분양', '경매', '교환', '기타'].map((v) => ({ value: v, label: v })) },
-    { p: 'asset.unregistered', label: '미등기 양도 (70% · 공제·비과세 배제)', type: 'check' },
+    { p: 'asset.unregistered', label: '미등기 양도 (70% · 공제·비과세 배제)', type: 'check', show: () => !isRight() },
     { p: 'asset.address', label: '소재지 (신고서에 적을 주소 전체)', type: 'text', wide: true },
     { p: 'asset.regNo', label: '부동산고유번호 14자리 (등기사항증명서 오른쪽 위)', type: 'text', mode: 'numeric' },
     { p: 'asset.landArea', label: '토지 총면적 ㎡', type: 'num' },
@@ -92,7 +96,7 @@ const SECTIONS = [
   ] },
   { title: '⑤ 양도가액 · 취득가액 · 필요경비', note: '금액은 신고인의 지분에 해당하는 금액을 원 단위로 적습니다.', fields: [
     { p: 'amounts.salePrice', label: '양도가액 (실제 판 금액)', type: 'money' },
-    { p: 'amounts.acqType', label: '취득가액 종류', type: 'select', options: opt(ACQ_TYPES) },
+    { p: 'amounts.acqType', label: '취득가액 종류', type: 'select', options: opt(ACQ_TYPES), show: () => !isRight() },
     { p: 'amounts.acqValue', label: '매매사례가액 · 감정가액', type: 'money', show: () => ['comparable', 'appraisal'].includes(S.amounts.acqType) },
     { p: 'amounts.stdSale.bldg', label: '양도 당시 기준시가 — 건물(주택은 공시가격 전체)', type: 'money', show: notActual },
     { p: 'amounts.stdSale.land', label: '양도 당시 기준시가 — 토지', type: 'money', show: notActual },
@@ -101,6 +105,22 @@ const SECTIONS = [
     { p: 'adjust.convertedPenaltyBase', label: '신축·증축 후 5년 내 양도 건물의 환산취득가액·감정가액 (5% 가산세 대상)', type: 'money', wide: true,
       show: () => ['converted', 'appraisal'].includes(S.amounts.acqType) },
   ], custom: 'sch3' },
+  { title: '⑥ 조합원입주권 — 조합원 구분 · 관리처분 · 청산금', show: isInway,
+    note: '원조합원 = 관리처분계획인가일 현재 기존주택을 가지고 있던 조합원. ④의 「취득일」에는 원조합원은 기존주택 취득일, 승계조합원은 입주권을 산 날(잔금일)을 적습니다. ⑤의 매입가액에는 원조합원은 기존주택 취득가액, 승계조합원은 입주권 매입가액(프리미엄 포함)을 적습니다. 비과세 여부는 「비과세·중과 판정기」(재건축 탭)로 먼저 확인하세요.', fields: [
+    { p: 'right.memberType', label: '조합원 구분', type: 'select', options: [
+      { value: 'original', label: '원조합원 (기존주택 보유 → 입주권으로 전환)' }, { value: 'successor', label: '승계조합원 (입주권을 사서 취득)' }] },
+    { p: 'right.approvalDate', label: '관리처분계획인가일', type: 'date', show: isOriginal },
+    { p: 'right.appraisal', label: '기존건물·부수토지의 평가액 (권리가액)', type: 'money', show: isOriginal },
+    { p: 'right.settle', label: '청산금 (분담금)', type: 'select', options: [
+      { value: 'none', label: '없음' }, { value: 'paid', label: '납부했음 (취득가액에 더함)' }, { value: 'received', label: '지급받았음 (원조합원만 — 그 부분은 따로 신고)' }] },
+    { p: 'right.settleAmount', label: '청산금 금액 (양도일까지 실제 납부·수령한 금액)', type: 'money', show: () => S.right.settle !== 'none' },
+    { p: 'right.preOther', label: '부표3 자본적 지출 등 가운데 관리처분인가 전 지출분', type: 'money', show: isOriginal },
+    { p: 'right.exempt', label: '1세대1주택 비과세 요건 충족 (소득세법 §89①4 — 12억 초과분만 과세)', type: 'check', wide: true, show: isOriginal },
+    { p: 'right.stayYears', label: '기존주택 거주기간 (만 연수, 인가일까지)', type: 'int', show: () => isOriginal() && S.right.exempt },
+    { p: 'right.wholeSalePrice', label: '입주권 전체 양도가액 (지분 양도일 때만 — 12억 판정용)', type: 'money', show: () => isOriginal() && S.right.exempt },
+  ] },
+  { title: '⑥ 분양권', show: () => S.asset.kind === '분양권',
+    note: '④의 「취득일」에는 당첨일(다른 사람에게서 샀으면 잔금 지급일)을 적습니다. ⑤의 양도가액에는 받은 돈 전체(불입한 분양대금 + 프리미엄), 매입가액에는 불입한 계약금·중도금(전매로 샀으면 준 프리미엄 포함)을 적습니다. 분양권은 장기보유특별공제가 없고 세율은 1년 미만 70% · 1년 이상 60%입니다. 면적 칸에는 분양계약서의 대지지분·전용면적을 적습니다.' },
   { title: '⑥ 주택 — 비과세 · 중과 판정', show: isHouse, note: '비과세·중과 여부는 이 사이트의 「비과세·중과 판정기」로 먼저 확인하세요.', fields: [
     { p: 'house.isWvr', label: '주택 구분', type: 'select', options: [
       { value: '기타', label: '과세 (비과세 요건 미충족 · 다주택)' },
@@ -199,7 +219,7 @@ function buyersHtml() {
 }
 
 function sch3Html() {
-  const actual = S.amounts.acqType === 'actual';
+  const actual = isRight() || S.amounts.acqType === 'actual';
   const items = SCH3_ITEMS.map((it) => `<option value="${it.key}">${it.code} ${esc(it.label)}</option>`).join('');
   return `<div style="margin-top:14px">
     <b style="font-size:14.5px;color:#123a54">부표 3 — 취득가액 및 필요경비 명세</b>
@@ -231,7 +251,7 @@ function renderForm() {
 }
 
 /** 화면 구성이 달라지는 칸 (값이 바뀌면 입력 화면을 다시 그린다) */
-const RERENDER = new Set(['filing.type', 'filing.byAgent', 'asset.kind', 'amounts.acqType', 'house.isWvr', 'house.isAdj', 'house.ownCount',
+const RERENDER = new Set(['filing.type', 'filing.byAgent', 'asset.kind', 'amounts.acqType', 'right.memberType', 'right.settle', 'right.exempt', 'house.isWvr', 'house.isAdj', 'house.ownCount',
   'house.landtradeApply', 'adjust.reductionTax', 'efile.acqReg.purpose']);
 
 function onInput(e) {
@@ -293,8 +313,10 @@ function collect() {
   // 계산 시점의 입력을 통째로 복사해 둔다(이후 입력을 고쳐도 이 결과와 섞이지 않게)
   return structuredClone({
     filing: { ...S.filing, byAgent: byAgent() },
-    taxpayer: S.taxpayer, agent: S.agent, buyers: S.buyers, asset: S.asset, amounts: S.amounts,
+    taxpayer: S.taxpayer, agent: S.agent, buyers: S.buyers, asset: S.asset,
+    amounts: isRight() ? { ...S.amounts, acqType: 'actual' } : S.amounts,
     house: { ...S.house, isAdj: Number(S.house.isAdj) },
+    right: isRight() ? S.right : undefined,
     adjust: { ...a, penaltyManual: lateOrAmended() ? manual : {}, convertedPenaltyBase: convOk ? a.convertedPenaltyBase : '',
       installment: String(a.installment).trim().toLowerCase() === 'max' || a.installment === '한도' ? 'max' : a.installment },
     efile: { ...S.efile, writtenDate: S.filing.filingDate },
@@ -388,8 +410,10 @@ function sch1Sheet(ret) {
       ${row('⑬ 기납부 토지초과이득세', '0')}
       ${row('⑭ 기타 필요경비', won(s.l14))}
       ${row('전체 양도차익', won(s.totalGain))}
+      ${s.right ? `${row('&nbsp;&nbsp;└ 관리처분인가 전 양도차익 (평가액 − 취득가액 − 인가 전 경비)', won(s.right.preGain))}${row('&nbsp;&nbsp;└ 관리처분인가 후 양도차익', won(s.right.postGain))}` : ''}
       ${row('비과세 양도차익', won(s.nontaxGain))}
       ${row('⑮ 과세대상 양도차익', won(s.l15))}
+      ${s.right ? row(`&nbsp;&nbsp;└ 장기보유특별공제 대상 (인가 전 차익 · 보유 ${s.right.ltdHoldYears}년)`, won(s.right.preTaxable)) : ''}
       ${row(`⑯ 장기보유특별공제 (코드 ${s.ltdCode})`, `${won(s.l16)}${s.ltdRate ? ` <small>(${s.ltdRate}%)</small>` : ''}`)}
       ${row('⑰ 장기보유특별공제 적용대상 거주기간', s.ltdCode === '01' ? yr(s.l17StayYears) : '', 'c')}
       ${row('⑱ 양도소득금액', `<b>${won(s.l18)}</b>`)}

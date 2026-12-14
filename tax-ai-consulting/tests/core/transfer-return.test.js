@@ -153,6 +153,82 @@ describe('buildTransferReturn — 양도소득세 신고서 (별지 제84호서�
   });
 });
 
+describe('분양권 · 조합원입주권 (책 208~211쪽, 318쪽)', () => {
+  const presale = (acquireDate) => buildTransferReturn(bookCase({
+    asset: { kind: '분양권', acquireDate },
+    amounts: { salePrice: 600_000_000, sch3: [{ key: 'buyPrice', amount: 400_000_000 }] },
+  }));
+  it('분양권 1년 이상: 60% (세율구분 23) · 장특공 없음 · 자산종류 25', () => {
+    const r = presale('2021-06-03');                     // 5년 넘게 보유해도 60%
+    expect(r.ok).toBe(true);
+    expect(r.form.main.rateCode).toBe('1-23');
+    expect(r.form.sch1.assetCode).toBe('25');
+    expect(r.form.sch1.l16).toBe(0);
+    expect(r.form.sch1.ltdCode).toBe('03');
+    expect(r.form.main.l10).toBe(118_500_000);           // (2억 − 250만) × 60%
+  });
+  it('분양권 1년 미만: 70% (세율구분 46)', () => {
+    const r = presale('2026-01-10');
+    expect(r.form.main.rateCode).toBe('1-46');
+    expect(r.form.main.l10).toBe(138_250_000);
+  });
+
+  it('승계조합원 입주권: 매입가 + 납부 분담금이 취득가액 · 장특공 없음 · 1~2년 60% (세율구분 39)', () => {
+    const r = buildTransferReturn(bookCase({
+      asset: { kind: '입주권', acquireDate: '2025-02-10' },
+      right: { memberType: 'successor', settle: 'paid', settleAmount: 50_000_000 },
+      amounts: { salePrice: 900_000_000, sch3: [{ key: 'buyPrice', amount: 700_000_000 }] },
+    }));
+    expect(r.form.sch1.assetCode).toBe('24');
+    expect(r.form.sch1.l12).toBe(750_000_000);
+    expect(r.form.sch1.l16).toBe(0);
+    expect(r.form.main.rateCode).toBe('1-39');
+    expect(r.form.main.l10).toBe(88_500_000);            // (1.5억 − 250만) × 60%
+  });
+
+  // 원조합원: 기존주택 2010년 4억 취득 · 평가액 9억 · 2022.3.10 인가 · 청산금 1억 납부 · 14억 양도 · 양도비 1천만
+  const original = (right = {}) => buildTransferReturn(bookCase({
+    asset: { kind: '입주권', acquireDate: '2010-05-01', saleDate: '2026-09-15' },
+    right: { memberType: 'original', approvalDate: '2022-03-10', appraisal: 900_000_000, settle: 'paid', settleAmount: 100_000_000, ...right },
+    amounts: { salePrice: 1_400_000_000, sch3: [{ key: 'buyPrice', amount: 400_000_000 }, { key: 'saleBrokerFee', amount: 10_000_000, vendor: '가상공인중개사', evidence: '01' }] },
+  }));
+  it('원조합원 입주권: 인가 전 차익에만 장특공(취득일~인가일 11년 22%)', () => {
+    const r = original();
+    expect(r.ok).toBe(true);
+    expect(r.form.sch1.right.preGain).toBe(500_000_000);    // 9억 − 4억
+    expect(r.form.sch1.right.postGain).toBe(390_000_000);   // 14억 − (9억 + 1억) − 1천만
+    expect(r.form.sch1.l12).toBe(500_000_000);              // 취득가액 4억 + 납부 청산금 1억
+    expect(r.form.sch1.l15).toBe(890_000_000);
+    expect(r.form.sch1.l16).toBe(110_000_000);              // 5억 × 22%
+    expect(r.form.sch1.ltdCode).toBe('02');
+    expect(r.form.main.l8).toBe(777_500_000);
+    expect(r.form.main.l10).toBe(290_610_000);              // × 42% − 35,940,000
+    expect(r.form.main.rateCode).toBe('1-10');
+    expect(r.engine.diff).toBe(0);                          // 「재건축·재개발 양도세」 계산기와 같은 값
+    expect(r.form.sch3.acqTotal).toBe(500_000_000);
+  });
+  it('원조합원 비과세 요건 충족 고가 입주권: 12억 초과분만 과세 · 표2', () => {
+    const r = original({ exempt: true, stayYears: 5 });
+    expect(r.form.sch1.l15).toBe(127_142_857);              // 8.9억 × 2/14
+    expect(r.form.sch1.ltdCode).toBe('01');
+    expect(r.form.sch1.ltdRate).toBe(60);                   // 보유 11년 40% + 거주 5년 20%
+    expect(r.form.sch1.l16).toBe(42_857_142);               // 5억 × 2/14 × 60%
+    expect(Math.abs(r.engine.diff)).toBeLessThanOrEqual(10);
+  });
+  it('청산금을 받은 원조합원: 인가 전 차익·취득가액을 (평가액 − 청산금)/평가액 비율로', () => {
+    const r = original({ settle: 'received', settleAmount: 100_000_000 });
+    expect(r.form.sch1.right.preGain).toBe(444_444_444);    // 5억 × 8/9
+    expect(r.form.sch1.right.postGain).toBe(590_000_000);   // 14억 − 8억 − 1천만
+    expect(r.form.sch1.l11 - r.form.sch1.l12 - r.form.sch1.l14).toBe(r.form.sch1.totalGain);
+    expect(r.summary.rightReceived).toBe(true);
+    expect(r.checks.some((c) => c.field === 'right.settle')).toBe(true);
+  });
+  it('원조합원인데 인가일·평가액이 없으면 오류', () => {
+    expect(original({ approvalDate: '', appraisal: 0 }).ok).toBe(false);
+    expect(original({ approvalDate: '2009-01-01' }).ok).toBe(false);   // 취득 전 인가 → 승계조합원
+  });
+});
+
 describe('신고·납부기한', () => {
   it('예정신고: 양도일이 속한 달의 말일부터 2개월 · 확정신고: 다음 해 5월', () => {
     const d = filingDeadlines({ saleDate: '2026-09-15' });
