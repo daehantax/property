@@ -376,3 +376,34 @@ body.print-result .print-target .result-headline .amount { font-size: 28px !impo
 .report-head h2 { margin: 0 0 4px; font-size: 18px; color: #123a54; }
 .report-head p { margin: 0 0 10px; font-size: 14px; color: #5f7180; line-height: 1.6; }
 .report-head .btn-sub { padding: 4px 10px; border: 1px solid #b4c0cb; border-radius: 8px; background: #fff; color: #1a5276; font-size: 13px; cursor: pointer; font-family: inherit; }
+
+/* ── 2026.12 계산기 입력 화면 정리: 짧은 소개 · 묶음 카드 · 접는 선택 항목 · 늘 보이는 계산 버튼 ── */
+#formPanel { width: 440px; padding: 20px; }
+.calc-intro { margin: 0 0 12px; font-size: 14px; color: var(--ink-2); line-height: 1.65; }
+.calc-intro p { margin: 0; }
+.calc-intro details { margin-top: 4px; }
+.calc-intro summary { cursor: pointer; font-size: 13px; color: var(--navy); font-weight: 700; list-style: none; }
+.calc-intro summary::-webkit-details-marker { display: none; }
+.calc-intro summary::after { content: ' ▾'; }
+.calc-intro details[open] summary::after { content: ' ▴'; }
+.calc-intro details p { margin-top: 6px; font-size: 13.5px; color: var(--ink-3); }
+.form-group { margin-top: 12px; padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fbfcfd; }
+.form-group[hidden] { display: none; }
+.form-group .form-sec { margin: 0; padding: 0; border-top: none; }
+.form-group.collapsed > .fld:not(.form-sec) { display: none; }
+.form-group.collapsed { background: #fff; }
+.sec-toggle {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0; margin: 0;
+  background: none; border: none; cursor: pointer; font-family: inherit; text-align: left;
+}
+.sec-toggle h4 { margin: 0; font-size: 15px; color: var(--navy); }
+.sec-caret::after { content: '▴'; font-size: 12px; color: var(--ink-3); }
+.form-group.collapsed .sec-caret::after { content: '▾'; }
+.form-group.collapsed .form-sec p { display: none; }
+.sec-opt { font-size: 11.5px; font-weight: 700; color: var(--ink-3); background: #eef2f5; border-radius: 6px; padding: 1px 6px; margin-left: 4px; vertical-align: 1px; }
+.form-group .fld input, .form-group .fld select { background-color: #fff; }
+.calc-actions { position: sticky; bottom: 0; background: #fff; padding: 4px 0 2px; margin: 0 -2px; z-index: 2; }
+.calc-actions .btn-primary { margin-top: 12px; }
+#resultPanel { min-height: 240px; }
+.result-empty { margin-top: 80px; }
+@media (max-width: 860px) { #formPanel { width: 100%; } }

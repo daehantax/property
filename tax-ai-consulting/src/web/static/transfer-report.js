@@ -25,6 +25,7 @@ import {
 } from '../../core/transfer-record.js';
 import { efileMissing, isEfileRequired } from '../../core/efile/efile-required.js';
 import { ctaOptionsFor } from '../../core/cta-reductions.js';
+import { REDUCTION_CODES } from '../../core/efile/reduction-codes.js';
 import { buildBjdIndex, parseAddress, decodeBjdTable } from '../../core/efile/bjd-address.js';
 import { BJD_DATA, BJD_SOURCE } from '../../core/efile/bjd-table.js';
 import {
@@ -66,7 +67,7 @@ const blank = () => ({
       prevFarmYears: '', timingOk: false, areaValueOk: false, newFarmStarted: false, totalFarmYears: '',
       acquired2y: false, compCash: '', compBond: '', compBond3: '', compBond5: '', selfFarmed: false, sunsetConfirmed: false,
       nationalHousing: false, builtOk: false, rentStartBy2000: false, rentYears: '', fullExempt: false } },
-  efile: { userId: '', variant: 'office', stdKind: '',
+  efile: { userId: '', variant: 'office', stdKind: '', reductionCode: '', farmPostMgmt: false,
     taxpayerAddr: { bjdCode: '', lot: '', mountain: false, aptName: '', aptDong: '', aptHo: '' },
     assetAddr: { bjdCode: '', lot: '', mountain: false, aptName: '', aptDong: '', aptHo: '' },
     saleReg: { purpose: 'A1ZZCZ', cause: '0055' }, acqReg: { purpose: 'A1ZZCZ', cause: '0055' },
@@ -260,6 +261,10 @@ const SECTIONS = [
     { p: 'efile.stdKind', label: '기준시가의 건물 종류 (환산취득가액일 때)', type: 'select', show: notActual, options: [
       { value: '', label: '자동 (주택 → 개별·공동주택가격, 그 외 → 일반건물)' }, { value: 'house', label: '개별·공동주택가격' },
       { value: 'general', label: '일반건물' }, { value: 'officetel', label: '오피스텔·상업용 건물' }] },
+    { p: 'efile.farmPostMgmt', label: '자경농지 감면이 사후관리 대상 (감면종류 035 — 체크하지 않으면 001)', type: 'check', wide: true, show: ctaIs('farm8') },
+    { p: 'efile.reductionCode', label: '감면종류 코드 직접 지정 (비우면 자동 — 파일설명서 V5.17 감면코드 목록)', type: 'select', wide: true,
+      show: () => !!(S.adjust.cta.kind || String(S.adjust.reductionTax ?? '').trim() || S.adjust.senior?.apply),
+      options: [{ value: '', label: '자동 (자경농지 001·035, 농지대토 046)' }, ...Object.entries(REDUCTION_CODES).map(([k, [t, a]]) => ({ value: k, label: `${k} ${t ? `${t} · ` : ''}${a}` }))] },
     { p: 'efile.refund.bank', label: '환급받을 은행 (환급세액이 있을 때)', type: 'select', options: [{ value: '', label: '선택 안 함' }, ...opt(REFUND_BANKS)] },
     { p: 'efile.refund.account', label: '환급 계좌번호', type: 'text', mode: 'numeric' },
   ] },
