@@ -36,7 +36,7 @@ export const RECORD_STATUS = {
 export const CALC_FIELDS = {
   assetType: 'string', unregistered: 'number',
   saleDate: 'date', marketPrice: 'number', acqDate: 'date', basePrice: 'number',
-  acqTax: 'number', acqLegalFee: 'number', acqBrokerFee: 'number',
+  acqTax: 'number', acqLegalFee: 'number', acqBrokerFee: 'number', acqOther: 'number',
   capitalExpense: 'number', saleBrokerFee: 'number', otherExpense: 'number',
   isWvr: 'string', stayPeriod: 'number', acqAdj: 'string', ownCount: 'number', isAdj: 'number',
 };
@@ -46,12 +46,33 @@ export const EXPENSE_TO_SCH3 = {
   acqTax: 'acqTax',               // 112 취득세
   acqLegalFee: 'acqLegalFee',     // 114 법무사비용
   acqBrokerFee: 'acqBrokerFee',   // 115 취득 중개수수료
+  acqOther: 'acqOther',           // 116 기타 부대비용 (채권 매각차손·인지대 등 — 재개발·재건축 계산기에서 넘어옴)
   capitalExpense: 'capRepair',    // 260 자산가치 증가 수선비 (항목은 신고서에서 다시 고를 수 있음)
   saleBrokerFee: 'saleBrokerFee', // 290 양도비
   otherExpense: 'saleBrokerFee',  // 290 양도비 (신고서 작성비용·명도비 등 — 항목을 신고서에서 확인)
 };
 
-const ASSET_TYPES = ['주택', '토지', '비사업토지', '건물'];
+const ASSET_TYPES = ['주택', '토지', '비사업토지', '건물', '분양권', '입주권'];
+
+/** 조합원입주권 기록에만 붙는 값 (재개발·재건축 계산기 → 신고서). 금액·날짜·선택값만 */
+const REDEV_FIELDS = {
+  memberType: ['original', 'successor'], settle: ['none', 'paid', 'received'],
+  houseStatus: ['single', 'temp', 'two', 'three'],
+  settleAmount: 'number', appraisal: 'number', postExpense: 'number', livePrevYears: 'number',
+  approvalDate: 'date', completionDate: 'date', otherHouseAcquireDate: 'date', adjAtAcquire: 'bool',
+};
+function pickRedev(r) {
+  const out = {};
+  for (const [k, t] of Object.entries(REDEV_FIELDS)) {
+    const x = r[k];
+    if (Array.isArray(t)) out[k] = t.includes(x) ? x : t[0];
+    else if (t === 'date') out[k] = isISO(x) ? x : '';
+    else if (t === 'bool') out[k] = x === true || x === 1 || x === '1';
+    else out[k] = Math.max(num(x), 0);
+  }
+  if (!r.houseStatus) out.houseStatus = 'two';   // 모르면 과세 쪽으로 — 비과세는 직접 고르게
+  return out;
+}
 const WVR = ['다주택', '1세대1주택', '기타'];
 const isISO = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -76,8 +97,9 @@ export function pickCalcInput(v = {}) {
     else out[k] = typeof x === 'string' ? x.slice(0, 20) : '';
   }
   if (!ASSET_TYPES.includes(out.assetType)) out.assetType = '주택';
-  if (!WVR.includes(out.isWvr)) out.isWvr = out.assetType === '주택' ? '다주택' : '기타';
-  out.unregistered = out.unregistered === 1 ? 1 : 0;
+  if (!WVR.includes(out.isWvr) || out.assetType !== '주택') out.isWvr = out.assetType === '주택' ? '다주택' : '기타';
+  if (out.assetType === '입주권' && plain(v.redev)) out.redev = pickRedev(v.redev);
+  out.unregistered = out.unregistered === 1 && out.assetType !== '분양권' && out.assetType !== '입주권' ? 1 : 0;
   out.isAdj = out.isAdj === 1 ? 1 : 0;
   return out;
 }
@@ -104,6 +126,33 @@ export function createRecord(v, r = {}, opt = {}) {
       total: Math.max(num(r.total ?? (num(r.transferTax) + num(r.localTax))), 0),
     },
     filing: null,   // 신고 완료 때 채움: { filedAt, fileName, transferTax, localTax, localDue }
+  };
+}
+
+/**
+ * 재개발·재건축 계산기(조합원입주권 양도)의 입력값을 계산 기록의 calc 모양으로 바꾼다.
+ * 필요경비는 신고서 부표3 항목으로 옮기고, 인가 후에 쓴 비용 합계는 redev.postExpense 로 남긴다.
+ * @param {object} p calcRedevTransferTax 에 넣은 값 (mode === 'inway')
+ */
+export function redevInputToCalc(p = {}) {
+  const e = p.expenses || {};
+  const g = (k) => Math.max(num(e[k]), 0);
+  const custom = (phase) => (p.capexList || []).filter((c) => c && (c.phase || 'post') === phase)
+    .reduce((a, c) => a + Math.max(num(c.amount), 0), 0);
+  const post = g('newAcqTax') + g('capexPost') + g('redevCharge') + custom('post');
+  return {
+    assetType: '입주권', unregistered: 0,
+    saleDate: p.saleDate, marketPrice: p.salePrice, acqDate: p.acquireDate, basePrice: p.acquirePrice,
+    acqTax: g('acqTax') + g('regTax'), acqLegalFee: g('legalFee'), acqBrokerFee: g('acqBrokerFee'),
+    acqOther: g('bondLoss') + g('etcAcq'),
+    capitalExpense: g('capexPre') + custom('pre') + post,
+    saleBrokerFee: g('saleBrokerFee') + custom('sale'), otherExpense: g('filingFee') + g('etcSale'),
+    isWvr: '기타', stayPeriod: 0, ownCount: 0, isAdj: 0,
+    redev: {
+      memberType: p.memberType, settle: p.settle, settleAmount: p.settleAmount, appraisal: p.appraisal,
+      postExpense: post, livePrevYears: p.livePrevYears, approvalDate: p.approvalDate, completionDate: p.completionDate,
+      houseStatus: p.houseStatus, otherHouseAcquireDate: p.otherHouseAcquireDate, adjAtAcquire: !!p.adjAtAcquire,
+    },
   };
 }
 
@@ -221,9 +270,20 @@ export function recordToReturnPatch(rec) {
     if (c[k] > 0) sch3.push({ key, amount: String(c[k]) });
   }
   const isHouse = c.assetType === '주택';
+  const rd = c.assetType === '입주권' ? (c.redev || pickRedev({})) : null;
   return {
     asset: { kind: c.assetType, saleDate: c.saleDate, acquireDate: c.acqDate, unregistered: c.unregistered === 1 },
-    amounts: { salePrice: String(c.marketPrice || ''), acqType: 'actual', acqValue: '', sch3 },
+    amounts: {
+      salePrice: String(c.marketPrice || ''), acqType: 'actual', acqValue: '', sch3,
+      ...(rd ? {
+        redev: {
+          ...rd,
+          settleAmount: rd.settleAmount ? String(rd.settleAmount) : '', appraisal: rd.appraisal ? String(rd.appraisal) : '',
+          postExpense: rd.postExpense ? String(rd.postExpense) : '', livePrevYears: rd.livePrevYears,
+          adjAtAcquire: rd.adjAtAcquire,
+        },
+      } : {}),
+    },
     house: isHouse ? {
       isWvr: c.isWvr,
       stayYears: c.stayPeriod,

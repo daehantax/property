@@ -21,6 +21,7 @@
  */
 
 import { baseBracket, deductRates, heavySurcharge, holdingPeriod, calcSaleIncomeTax } from './transfer-tax.js';
+import { calcRedevTransferTax } from './redev-transfer-tax.js';
 import {
   SINGLE_HH_NONTAX_THRESHOLD, HEAVY_RESUME_DATE, NONBIZ_LAND_SURCHARGE, UNREGISTERED_RATE,
   LANDTRADE_DEADLINE_OLD_ADJ, LANDTRADE_DEADLINE_NEW_ADJ,
@@ -36,12 +37,14 @@ export const FILING_TYPES = {
   late: { label: '기한 후 신고', law: '국세기본법 §45의3' },
 };
 
-/** 자산 종류 (부표1 ③) — 이 모듈이 다루는 4가지 */
+/** 자산 종류 (부표1 ③) — 이 모듈이 다루는 6가지 */
 export const ASSET_KINDS = {
   주택: { label: '주택' },
   토지: { label: '토지 (사업용)' },
   건물: { label: '건물 (상가·사무실 등 주택 외)' },
   비사업토지: { label: '비사업용 토지' },
+  분양권: { label: '분양권 (주택 분양권)' },
+  입주권: { label: '조합원입주권 (재개발·재건축)' },
 };
 
 /** 세율구분 코드 (본표 ③, 부표1 ①) — 2021.6.1 이후 양도분 기준 */
@@ -51,6 +54,7 @@ export const RATE_CODES = {
   20: '1년 미만 보유 토지·건물 (50%)',
   39: '1년 이상 2년 미만 보유 주택·조합원입주권 (60%)',
   46: '1년 미만 보유 주택·조합원입주권·분양권 (70%)',
+  23: '1년 이상 보유 분양권 (60%)',
   30: '미등기 양도 (70%)',
   11: '비사업용 토지 (기본세율 +10%p)',
   35: '1년 이상 2년 미만 보유 비사업용 토지 (40%)',
@@ -70,7 +74,8 @@ export const RATE_CODES = {
 };
 
 /** 자산종류 코드 (부표1 ③) */
-export const ASSET_CODES = { 토지: '1', 고가주택: '2', 일반주택: '3', 기타건물: '4' };
+//   조합원입주권 24·분양권 25 — 별지 제84호서식(2025.3.21 개정) 부표1 작성방법의 자산종류 코드표 기준
+export const ASSET_CODES = { 토지: '1', 고가주택: '2', 일반주택: '3', 기타건물: '4', 조합원입주권: '24', 분양권: '25' };
 
 /** 장기보유특별공제 코드 (부표1 ⑯) */
 export const LTD_CODES = {
@@ -281,6 +286,10 @@ export function rateCodeOf({ kind, unregistered, holdYears, heavy, ownCount, wit
     return ['10', '39', '46'][b];
   }
   if (kind === '비사업토지') return ['11', '35', '36'][b];
+  // 분양권: 1년 미만 70%(46), 1년 이상은 보유기간과 관계없이 60%(23)
+  if (kind === '분양권') return b === 2 ? '46' : '23';
+  // 조합원입주권: 주택과 같은 단기세율 (60%·70%), 2년 이상은 기본세율
+  if (kind === '입주권') return ['10', '39', '46'][b];
   return ['10', '15', '20'][b];
 }
 
@@ -367,7 +376,9 @@ export function buildTransferReturn(input) {
   const type = FILING_TYPES[filing.type] ? filing.type : 'preliminary';
   const kind = ASSET_KINDS[asset.kind] ? asset.kind : '주택';
   const isHouse = kind === '주택';
-  const unregistered = !!asset.unregistered;
+  const isRight = kind === '분양권' || kind === '입주권';   // 부동산을 취득할 수 있는 권리
+  const unregistered = !!asset.unregistered && !isRight;
+  if (isRight && asset.unregistered) note('warn', 'unregistered', `${ASSET_KINDS[kind].label}은 등기 대상 자산이 아니어서 미등기 양도 세율(70%)을 적용하지 않았습니다.`);
 
   // ── 날짜 ──
   if (!isISO(asset.saleDate)) note('error', 'saleDate', '양도일을 입력하세요.');
@@ -433,6 +444,48 @@ export function buildTransferReturn(input) {
     }
   }
 
+  // ── 조합원입주권: 관리처분계획인가 전·후로 나눠 계산 (소득세법 시행령 §166) ──
+  let redev = null;
+  if (kind === '입주권') {
+    if (acqType !== 'actual') note('error', 'acqType', '조합원입주권은 실지거래가액(부표3)으로만 작성할 수 있습니다.');
+    const rd = amounts.redev || {};
+    const memberType = rd.memberType === 'successor' ? 'successor' : 'original';
+    const settle = ['paid', 'received'].includes(rd.settle) ? rd.settle : 'none';
+    const settleAmount = pos(rd.settleAmount);
+    const postCap = Math.min(pos(rd.postExpense), sch3.capEtcTotal);   // 자본적 지출 중 인가 후 지출분
+    const r = calcRedevTransferTax({
+      mode: 'inway', memberType, settle, settleAmount,
+      acquireDate: asset.acquireDate, approvalDate: rd.approvalDate || '', completionDate: rd.completionDate || '',
+      saleDate: asset.saleDate, salePrice, appraisal: pos(rd.appraisal), acquirePrice: sch3.acqTotal,
+      capexList: [
+        { name: '인가 전 자본적 지출 등', amount: sch3.capEtcTotal - postCap, phase: 'pre' },
+        { name: '인가 후 자본적 지출 등', amount: postCap, phase: 'post' },
+        { name: '양도비', amount: sch3.saleTotal, phase: 'sale' },
+      ],
+      houseStatus: ['single', 'temp', 'two', 'three'].includes(rd.houseStatus) ? rd.houseStatus : 'two',
+      otherHouseAcquireDate: rd.otherHouseAcquireDate || '', adjAtAcquire: !!rd.adjAtAcquire,
+      livePrevYears: Math.max(Number(rd.livePrevYears) || 0, 0),
+      basicDeductAvailable: true,
+    });
+    if (!r.ok) {
+      for (const m of r.errors) note('error', 'redev', `조합원입주권: ${m}`);
+    } else {
+      redev = r;
+      const R = r.settleAmount;
+      if (r.settle === 'received') {
+        // 지급받은 청산금 R 이 있으면 인가 전 차익은 (A−R)/A 만큼만 입주권 양도분 → 취득가액도 같은 비율로 안분
+        const A = pos(rd.appraisal);
+        acquirePrice = Math.floor((sch3.acqTotal * (A - R)) / A);
+        note('warn', 'redev', `지급받은 청산금 ${R.toLocaleString()}원이 있어 취득가액·필요경비를 (평가액 − 청산금) ÷ 평가액 비율로 안분했습니다. 부표3 합계와 부표1 금액이 달라지니 홈택스 내용검증 결과를 꼭 확인하세요. 받은 청산금은 별도로 양도소득세를 신고해야 합니다.`);
+      } else if (R > 0) {
+        // 원조합원이 납부한 청산금(승계조합원은 승계 후 낸 분담금)은 취득가액에 더한다
+        acquirePrice = sch3.acqTotal + R;
+        note('warn', 'redev', `납부한 청산금(분담금) ${R.toLocaleString()}원을 부표1 취득가액에 더했습니다. 부표3의 취득가액 계에는 들어 있지 않으니, 홈택스에서 부표3에 청산금을 추가하라고 나오면 그 화면에서 넣으세요.`);
+      }
+      otherExpense = salePrice - acquirePrice - Math.floor(r.totalGain);
+    }
+  }
+
   // ── 양도차익 (부표1) ──
   const totalGain = salePrice - acquirePrice - otherExpense;
   let isWvr = isHouse && !unregistered ? (house.isWvr || '기타') : '기타';
@@ -448,7 +501,13 @@ export function buildTransferReturn(input) {
   }
   let taxableGain = totalGain;
   let nontaxGain = 0;
-  if (isWvr === '1세대1주택') {
+  if (redev) {
+    // §89①4 입주권 비과세(고가는 12억 초과분만 과세)는 재개발·재건축 엔진의 판정을 따른다
+    taxableGain = redev.taxableGain >= 0 ? Math.floor(redev.taxableGain) : Math.ceil(redev.taxableGain);
+    nontaxGain = totalGain - taxableGain;
+    if (redev.verdict === 'exempt') note('info', 'redev', '조합원입주권 비과세(소득세법 §89①4) 요건을 갖춰 과세할 양도차익이 없습니다. 요건을 다시 확인하세요.');
+    if (redev.verdict !== 'taxable') isWvr = '1세대1주택';
+  } else if (isWvr === '1세대1주택') {
     if (wholeSalePrice <= SINGLE_HH_NONTAX_THRESHOLD) {
       taxableGain = 0;
       nontaxGain = totalGain;
@@ -462,16 +521,30 @@ export function buildTransferReturn(input) {
   }
 
   // ── 장기보유특별공제 ──
-  const stayYears = isHouse ? Math.max(Math.trunc(Number(house.stayYears) || 0), 0) : 0;
+  let stayYears = isHouse ? Math.max(Math.trunc(Number(house.stayYears) || 0), 0) : 0;
   let ltdRate = 0, ltdCode = '03', holdRate = 0, stayRate = 0;
-  if (!unregistered && !heavy && holdYears >= 3) {
+  let ltdOverride = null;
+  if (redev) {
+    // 입주권: 인가 전 양도차익에만 공제 (기존주택 취득일 ~ 관리처분계획인가일), 승계조합원은 공제 없음
+    const row = redev.ltdRows.find((x) => x.allowed && x.amount > 0);
+    if (row) {
+      ltdCode = row.table === '표2' ? '01' : '02';
+      ltdRate = Math.round(row.rate * 100);
+      if (row.table === '표2') {
+        stayYears = Math.trunc(row.stayYears);
+        holdRate = Math.min(Math.floor(row.holdYears) * 4, 40); stayRate = ltdRate - holdRate;
+      } else holdRate = ltdRate;
+    }
+    ltdOverride = redev.ltdTotal;
+    if (redev.verdict !== 'taxable' && !stayYears) stayYears = Math.max(Math.trunc(Number(amounts.redev?.livePrevYears) || 0), 0);
+  } else if (!unregistered && !heavy && holdYears >= 3) {
     const r = deductRates(isWvr, holdYears, stayYears, 0, kind);
     holdRate = r.holdDeductRate; stayRate = r.stayDeductRate;
     ltdRate = holdRate + stayRate;
     ltdCode = stayRate > 0 ? '01' : '02';
     if (ltdRate === 0) ltdCode = '03';
   }
-  const ltd = Math.floor((Math.max(taxableGain, 0) * ltdRate) / 100);
+  const ltd = ltdOverride ?? Math.floor((Math.max(taxableGain, 0) * ltdRate) / 100);
   const income = taxableGain - ltd;   // 부표1 ⑱ = 본표 ④
 
   // ── 본표 ──
@@ -490,8 +563,11 @@ export function buildTransferReturn(input) {
     candidates.push({ label: '미등기 양도 70%', rate: UNREGISTERED_RATE, dc: 0, tax: pctOf(taxBase, pctInt(UNREGISTERED_RATE)), flat: true });
   } else {
     candidates.push({ label: `기본세율 ${Math.round(bracket.baseR * 100)}%`, rate: bracket.baseR, dc: bracket.baseDc, tax: baseTax, flat: false });
-    const flat = isHouse ? (holdYears < 1 ? 0.7 : holdYears < 2 ? 0.6 : 0) : (holdYears < 1 ? 0.5 : holdYears < 2 ? 0.4 : 0);
-    if (flat) candidates.push({ label: `단기 보유 ${Math.round(flat * 100)}%`, rate: flat, dc: 0, tax: pctOf(taxBase, pctInt(flat)), flat: true });
+    // 단기 보유 단일세율 — 주택·조합원입주권 70/60%, 분양권 70%(1년 미만)·60%(1년 이상), 토지·건물 50/40%
+    const flat = kind === '분양권' ? (holdYears < 1 ? 0.7 : 0.6)
+      : (isHouse || kind === '입주권') ? (holdYears < 1 ? 0.7 : holdYears < 2 ? 0.6 : 0)
+        : (holdYears < 1 ? 0.5 : holdYears < 2 ? 0.4 : 0);
+    if (flat) candidates.push({ label: kind === '분양권' ? `분양권 ${Math.round(flat * 100)}%` : `단기 보유 ${Math.round(flat * 100)}%`, rate: flat, dc: 0, tax: pctOf(taxBase, pctInt(flat)), flat: true });
     if (heavy) {
       const r = bracket.baseR + heavySurcharge(Number(house.ownCount), 0);
       candidates.push({ label: `다주택 중과 ${Math.round(r * 100)}% (기본세율 +${Math.round(heavySurcharge(Number(house.ownCount), 0) * 100)}%p)`, rate: r, dc: bracket.baseDc, tax: Math.max(pctOf(taxBase, pctInt(r)) - bracket.baseDc, 0), flat: false });
@@ -596,7 +672,11 @@ export function buildTransferReturn(input) {
   // ── 자산종류·코드 ──
   const assetCode = kind === '주택'
     ? (wholeSalePrice > SINGLE_HH_NONTAX_THRESHOLD ? ASSET_CODES.고가주택 : ASSET_CODES.일반주택)
-    : kind === '건물' ? ASSET_CODES.기타건물 : ASSET_CODES.토지;
+    : kind === '분양권' ? ASSET_CODES.분양권
+      : kind === '입주권' ? ASSET_CODES.조합원입주권
+        : kind === '건물' ? ASSET_CODES.기타건물 : ASSET_CODES.토지;
+  if (isRight) note('info', 'assetCode', `자산종류 코드 ${assetCode}(${kind === '분양권' ? '분양권' : '조합원입주권'})는 서식 작성방법의 코드표를 따랐습니다. 첫 신고 때 홈택스 형식검증에서 통과되는지 확인하세요.`);
+  if (kind === '분양권') note('info', 'kind', '분양권은 장기보유특별공제·1세대1주택 비과세·다주택 중과 대상이 아니고, 보유기간이 1년 이상이면 기간과 관계없이 60%입니다(소득세법 §104①).');
   const blankOr = (v, d) => (v === undefined || v === null || String(v).trim() === '' ? d : Number(v));
   const shareNum = blankOr(asset.shareNum, 1), shareDen = blankOr(asset.shareDen, 1);
   if (!(shareNum > 0) || !(shareDen > 0)) note('error', 'share', '양도 지분의 분자·분모는 1 이상의 숫자여야 합니다.');
@@ -637,7 +717,12 @@ export function buildTransferReturn(input) {
 
   // ── 엔진 대조 (같은 해 다른 양도·소득금액 감면이 없을 때) ──
   let engine = null;
-  if (prevIncome === 0 && reductionIncome === 0 && salePrice > 0) {
+  if (redev && prevIncome === 0 && reductionIncome === 0) {
+    engine = { transferTax: redev.transferTax, diff: redev.transferTax - computedTax };
+    if (Math.abs(engine.diff) > 2) {
+      note('error', 'engine', `내부 대조 불일치: 신고서 산출세액 ${computedTax.toLocaleString()}원 ≠ 재개발·재건축 계산 ${redev.transferTax.toLocaleString()}원. 입력값을 확인하세요.`);
+    }
+  } else if (!redev && kind !== '입주권' && prevIncome === 0 && reductionIncome === 0 && salePrice > 0) {
     const e = calcSaleIncomeTax(
       salePrice, acquirePrice + otherExpense, holdYears, stayYears, isWvr, kind,
       heavy ? Number(house.ownCount) : 0, heavy ? 1 : 0, 0, saleDate, 0, 0,
@@ -681,6 +766,12 @@ export function buildTransferReturn(input) {
       l19: reductionTax > 0 ? pos(adj.reductionTaxIncome) : 0, l20: reductionIncome,
       stdSale, stdAcq, showStd: acqType === 'converted' || stdSale.total > 0 || stdAcq.total > 0,
       lumpDeduct, expenseBasis,
+      redev: redev ? {
+        memberType: redev.memberType, settle: redev.settle, settleAmount: redev.settleAmount,
+        segments: redev.segments.map((x) => ({ key: x.key, label: x.label, gain: Math.floor(x.gain) })),
+        ltdRows: redev.ltdRows.map((x) => ({ label: x.label, period: x.period, rate: x.rate, amount: x.amount, detail: x.detail })),
+        verdict: redev.verdict,
+      } : null,
     },
     sch3: acqType === 'actual' || (acqType === 'converted' && acquirePrice === 0) ? sch3 : null,
   };
@@ -697,7 +788,7 @@ export function buildTransferReturn(input) {
     candidates,
     engine,
     summary: {
-      heavy, isWvr, unregistered, kind, holdYears, holdText: hp.text,
+      heavy, isWvr, unregistered, kind, holdYears, holdText: hp.text, redevVerdict: redev?.verdict || null,
       totalDue: payNow + ruralTax,                // 신고 때 낼 국세(양도세 + 농특세)
       grandTotal: Math.max(payable, 0) + ruralTax + localTax,
     },

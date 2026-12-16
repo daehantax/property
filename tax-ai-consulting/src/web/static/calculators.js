@@ -83,7 +83,7 @@ const CALCULATORS = [
   },
   {
     id: 'transfer', name: '양도소득세', group: 'transfer',
-    intro: '<b>주택·토지·건물</b>의 양도소득세를 계산합니다. 취득일·양도일을 달력에서 고르면 보유기간이 자동 계산되고, '
+    intro: '<b>주택·토지·건물·분양권</b>의 양도소득세를 계산합니다(조합원입주권은 「재개발·재건축 양도세」 계산기).  취득일·양도일을 달력에서 고르면 보유기간이 자동 계산되고, '
       + '취득세·중개수수료·자본적 지출 등 필요경비를 항목별로 넣을 수 있습니다. '
       + '비사업용 토지 추가과세(+10%p), 단기양도·미등기 세율, 1세대1주택 비과세(12억), 조정지역 다주택 중과를 반영합니다.',
     fields: [
@@ -93,11 +93,14 @@ const CALCULATORS = [
         { value: '토지', label: '토지 (사업용 — 농지·대지 등)' },
         { value: '비사업토지', label: '비사업용 토지 (추가과세 +10%p)' },
         { value: '건물', label: '건물 (상가·사무실 등 주택 외)' },
+        { value: '분양권', label: '분양권 (주택 분양권 — 1년 미만 70%, 1년 이상 60%)' },
       ], '주택'),
-      sel('unregistered', '등기 여부', [
-        { value: 0, label: '등기된 자산 (일반)' },
-        { value: 1, label: '미등기 양도 (70% · 공제·비과세 배제)' },
-      ], 0),
+      ...when((v) => v.assetType !== '분양권',
+        sel('unregistered', '등기 여부', [
+          { value: 0, label: '등기된 자산 (일반)' },
+          { value: 1, label: '미등기 양도 (70% · 공제·비과세 배제)' },
+        ], 0),
+      ),
 
       section('② 양도·취득 내용', '날짜 칸을 누르면 달력이 열립니다.'),
       date('saleDate', '양도일 (잔금일·등기접수일 중 빠른 날)', TODAY),
@@ -140,6 +143,8 @@ const CALCULATORS = [
       const exp = EXPENSE_ITEMS.reduce((a, it) => a + (v[it.key] || 0), 0);
       const holdMsg = !hp.valid
         ? '<span class="bad">취득일·양도일을 확인하세요 (양도일이 취득일보다 빨라요)</span>'
+        : v.assetType === '분양권'
+          ? `보유기간 <b>${hp.text}</b> <span class="bad">· 분양권 ${hp.years < 1 ? '70%' : '60%'} 단일세율 (장기보유특별공제 없음)</span>`
         : `보유기간 <b>${hp.text}</b>`
           + (hp.years < 1 ? ' <span class="bad">· 1년 미만 단기세율</span>'
             : hp.years < 2 ? ' <span class="bad">· 2년 미만 단기세율</span>'
@@ -156,7 +161,7 @@ const CALCULATORS = [
         stayYears: v.stayPeriod, isWvr,
         // 주택수·조정지역은 「다주택」을 골랐을 때만 입력받는다 (그 외는 중과 대상 아님)
         ownCount: v.isWvr === '다주택' ? v.ownCount : 1, isAdj: v.isWvr === '다주택' ? v.isAdj : 0,
-        unregistered: v.unregistered === 1, reformYear,
+        unregistered: v.unregistered === 1 && v.assetType !== '분양권', reformYear,
       });
       const tags = (b) => (b.heavyApplied ? ' · 다주택 중과 적용' : '')
         + (b.nonBizApplied ? ' · 비사업용 토지 추가과세' : '')
@@ -178,7 +183,11 @@ const CALCULATORS = [
         notes.push('사업에 쓰면서 <b>감가상각비</b>를 필요경비로 처리했다면 그 금액은 취득가액에서 빼야 합니다 (소득세법 §97③) — 취득가액 칸에 차감 후 금액을 넣으세요.');
         notes.push('상가 건물분 부가가치세(포괄양수도 제외)는 이 계산에 포함되지 않습니다.');
       }
-      if (v.unregistered === 1) notes.push('미등기 양도는 세율 70%이고 1세대1주택 비과세·장기보유특별공제·기본공제(250만)를 모두 받을 수 없습니다.');
+      if (v.assetType === '분양권') {
+        notes.push('분양권은 보유기간 <b>1년 미만 70%, 1년 이상 60%</b> 단일세율입니다. 2년이 넘어도 60%이며, 조정대상지역 여부와 관계없습니다(소득세법 §104①, 2021.6.1 이후 양도분).');
+        notes.push('분양권은 장기보유특별공제·1세대1주택 비과세를 받을 수 없습니다. 양도가액·취득가액은 분양권을 팔고 산 <b>실제 금액(그때까지 낸 계약금·중도금 + 프리미엄)</b>으로 넣으세요.');
+      }
+      if (v.unregistered === 1 && v.assetType !== '분양권') notes.push('미등기 양도는 세율 70%이고 1세대1주택 비과세·장기보유특별공제·기본공제(250만)를 모두 받을 수 없습니다.');
       notes.push('필요경비는 <b>자본적 지출</b>(가치를 높이거나 수명을 늘리는 공사)만 인정됩니다. 도배·장판·싱크대 교체·보일러 수리 같은 수익적 지출과 대출이자는 넣을 수 없습니다.');
       const noteHtml = `<div class="note-box"><h4>📌 유의사항</h4><ul>${notes.map((n) => `<li>${n}</li>`).join('')}</ul></div>`;
 

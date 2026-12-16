@@ -47,6 +47,7 @@ const LAW_REF_ASSET = {
   nonBiz: '소득세법 §104①8·§104의3, 시행령 §168의6~§168의14(비사업용 토지 — 기본세율 +10%p)',
   unreg: '소득세법 §104①10·§91·§95②·§103(미등기 양도 — 70%, 비과세·장기보유특별공제·기본공제 배제)',
   hold: '소득세법 §95④·§104②(보유기간 — 취득일부터 양도일까지)',
+  presale: '소득세법 §104①1·2·3(분양권 — 1년 미만 70%, 1년 이상 60%)·§95②(분양권은 장기보유특별공제 대상 아님)',
 };
 
 const LAW_REF_REFORM = [
@@ -116,6 +117,8 @@ function currentOtherDeduct(holdPeriod) {
 function deductRates(isWvr, holdPeriod, stayPeriod, reformYear, type = '주택') {
   // 주택 외 자산(토지·건물): 장기거주소득공제 전환 대상이 아니므로 표1(보유 연2%, 최대 30%) 유지.
   // 단, 개편안은 비사업용 토지의 장기보유특별공제를 2028.1.1 이후 양도분부터 배제한다.
+  // 분양권: 장기보유특별공제 대상 자산(토지·건물·조합원입주권)이 아니므로 공제 없음 (소득세법 §95②)
+  if (type === '분양권') return { holdDeductRate: 0, stayDeductRate: 0, deductCap: 0 };
   if (type !== '주택') {
     if (type === '비사업토지' && reformYear >= REFORM2026.NONBIZ_LAND_FROM) {
       return { holdDeductRate: 0, stayDeductRate: 0, deductCap: 0 };
@@ -260,8 +263,13 @@ export function calcSaleIncomeTax(
   let heavyIncome = 0;
 
   // 경합1: 보유기간 2년 미만 단일중과세율 (개편안 변경 없음)
+  //  - 주택·조합원입주권: 1년 미만 70%, 2년 미만 60% (소득세법 §104①2·3)
+  //  - 분양권: 1년 미만 70%, 1년 이상 60% — 보유기간이 길어도 60% (§104①1의2·2·3)
+  //  - 토지·건물: 1년 미만 50%, 2년 미만 40%
   let r1 = 0;
-  if (type === '주택') {
+  if (type === '분양권') {
+    r1 = holdPeriod < 1 ? 0.70 : 0.60;
+  } else if (type === '주택' || type === '입주권') {
     if      (holdPeriod < 1) r1 = 0.70;
     else if (holdPeriod < 2) r1 = 0.60;
   } else {
@@ -393,6 +401,7 @@ const ASSET_TYPES = {
   토지: { type: '토지', label: '토지 (사업용)' },
   건물: { type: '건물', label: '건물 (상가·사무실 등 주택 외)' },
   비사업토지: { type: '비사업토지', label: '비사업용 토지' },
+  분양권: { type: '분양권', label: '분양권 (주택 분양권)' },
 };
 
 /**
@@ -436,7 +445,8 @@ export function calcSaleIncomeTaxDetailed(p) {
   );
 
   const lawRef = [...r.lawRef, LAW_REF_ASSET.expense, LAW_REF_ASSET.hold];
-  if (!isHouse) lawRef.push(LAW_REF_ASSET.ltd, LAW_REF_ASSET.shortTerm);
+  if (asset.type === '분양권') lawRef.push(LAW_REF_ASSET.presale);
+  else if (!isHouse) lawRef.push(LAW_REF_ASSET.ltd, LAW_REF_ASSET.shortTerm);
   if (asset.type === '비사업토지') lawRef.push(LAW_REF_ASSET.nonBiz);
   if (p.unregistered) lawRef.push(LAW_REF_ASSET.unreg);
   if (asset.type === '비사업토지' && r.breakdown.reformYear) {

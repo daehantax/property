@@ -36,7 +36,10 @@ const blank = () => ({
   asset: { kind: '주택', saleDate: '', acquireDate: '', saleCause: '매매', acquireCause: '매매', address: '', regNo: '',
     landArea: '', bldgArea: '', shareNum: 1, shareDen: 1, unregistered: false },
   amounts: { salePrice: '', acqType: 'actual', acqValue: '', stdSale: { bldg: '', land: '' }, stdAcq: { bldg: '', land: '' },
-    sch3: [{ key: 'buyPrice', amount: '' }, { key: 'acqTax', amount: '' }, { key: 'acqLegalFee', amount: '' }, { key: 'saleBrokerFee', amount: '' }] },
+    sch3: [{ key: 'buyPrice', amount: '' }, { key: 'acqTax', amount: '' }, { key: 'acqLegalFee', amount: '' }, { key: 'saleBrokerFee', amount: '' }],
+    // 조합원입주권일 때만 씀 — 관리처분계획인가 전·후 계산 (소득세법 시행령 §166)
+    redev: { memberType: 'original', approvalDate: '', appraisal: '', settle: 'none', settleAmount: '', postExpense: '',
+      houseStatus: 'two', livePrevYears: 0, otherHouseAcquireDate: '', adjAtAcquire: false, completionDate: '' } },
   house: { isWvr: '기타', stayYears: 0, ownCount: 1, isAdj: '0', wholeSalePrice: '', withRight: false, landtradeApply: false, isNewAdj: false },
   adjust: { prevIncome: '', prevTax: '', reductionTax: '', reductionKind: '', ruralBase: '', convertedPenaltyBase: '',
     penFile: '', penPay: '', installment: '' },
@@ -59,6 +62,8 @@ let printMask = true;
 // ── 입력 칸 정의 ─────────────────────────────────────────────────────────────
 const opt = (o) => Object.entries(o).map(([value, v]) => ({ value, label: typeof v === 'string' ? v : v.label }));
 const isHouse = () => S.asset.kind === '주택';
+const isInway = () => S.asset.kind === '입주권';
+const isOrigMember = () => isInway() && S.amounts.redev?.memberType !== 'successor';
 const byAgent = () => S.filing.byAgent === '1';
 const lateOrAmended = () => S.filing.type === 'late' || S.filing.type === 'amended';
 const notActual = () => S.amounts.acqType !== 'actual';
@@ -90,7 +95,7 @@ const SECTIONS = [
     { p: 'asset.acquireDate', label: '취득일', type: 'date' },
     { p: 'asset.saleCause', label: '양도 원인', type: 'select', options: ['매매', '수용', '협의매수', '교환', '공매', '경매', '부담부증여', '기타'].map((v) => ({ value: v, label: v })) },
     { p: 'asset.acquireCause', label: '취득 원인', type: 'select', options: ['매매', '상속', '증여', '신축', '분양', '경매', '교환', '기타'].map((v) => ({ value: v, label: v })) },
-    { p: 'asset.unregistered', label: '미등기 양도 (70% · 공제·비과세 배제)', type: 'check' },
+    { p: 'asset.unregistered', label: '미등기 양도 (70% · 공제·비과세 배제)', type: 'check', show: () => !['분양권', '입주권'].includes(S.asset.kind) },
     { p: 'asset.address', label: '소재지 (신고서에 적을 주소 전체)', type: 'text', wide: true },
     { p: 'asset.regNo', label: '부동산고유번호 14자리 (등기사항증명서 오른쪽 위)', type: 'text', mode: 'numeric' },
     { p: 'asset.landArea', label: '토지 총면적 ㎡', type: 'num' },
@@ -121,6 +126,22 @@ const SECTIONS = [
     { p: 'house.landtradeApply', label: '토지거래허가 신청분 보완책 해당 (2026.5.9까지 신청 → 기한 내 양도 시 중과 제외)', type: 'check', wide: true, show: () => S.house.isAdj === '1' && Number(S.house.ownCount) >= 2 },
     { p: 'house.isNewAdj', label: '2025.10.16 새로 지정된 조정대상지역 (양도기한 2026.11.9)', type: 'check', wide: true, show: () => S.house.landtradeApply },
   ] },
+  { title: '⑥ 조합원입주권 — 관리처분계획인가 전·후 계산', show: isInway,
+    note: '원조합원은 취득일 칸에 기존주택 취득일, 승계조합원은 입주권 취득일을 적습니다. 부표3의 매입가액은 원조합원이면 기존주택 취득가액, 승계조합원이면 입주권 매입가(프리미엄 포함)입니다. 장기보유특별공제는 원조합원의 인가 전 양도차익에만 적용합니다.', fields: [
+      { p: 'amounts.redev.memberType', label: '조합원 구분', type: 'select', options: [{ value: 'original', label: '원조합원 (관리처분인가일 현재 기존주택 소유)' }, { value: 'successor', label: '승계조합원 (입주권을 사서 들어옴)' }] },
+      { p: 'amounts.redev.approvalDate', label: '관리처분계획인가일', type: 'date', show: isOrigMember },
+      { p: 'amounts.redev.appraisal', label: '기존건물·부수토지 평가액 (권리가액)', type: 'money', show: isOrigMember },
+      { p: 'amounts.redev.settle', label: '청산금', type: 'select', options: [{ value: 'none', label: '없음' }, { value: 'paid', label: '납부 (분담금을 냄)' }, { value: 'received', label: '수령 (돌려받음)' }] },
+      { p: 'amounts.redev.settleAmount', label: '청산금 금액 (승계조합원은 승계 후 낸 분담금)', type: 'money', show: () => S.amounts.redev?.settle !== 'none' },
+      { p: 'amounts.redev.postExpense', label: '부표3 자본적 지출 등 중 관리처분인가 후 쓴 금액', type: 'money', show: isOrigMember },
+      { p: 'amounts.redev.houseStatus', label: '양도일 현재 세대의 주택 상태 (§89①4 비과세 판정)', type: 'select', wide: true, options: [
+        { value: 'two', label: '과세 — 다른 주택·입주권·분양권이 있음' },
+        { value: 'single', label: '입주권 외에 주택 없음 (비과세 요건 검토)' },
+        { value: 'temp', label: '다른 주택 1채를 산 지 3년 안 (일시적 2주택 특례 검토)' }] },
+      { p: 'amounts.redev.otherHouseAcquireDate', label: '다른 주택 취득일', type: 'date', show: () => S.amounts.redev?.houseStatus === 'temp' },
+      { p: 'amounts.redev.livePrevYears', label: '기존주택 거주기간 (만 연수)', type: 'int', show: isOrigMember },
+      { p: 'amounts.redev.adjAtAcquire', label: '기존주택 취득 당시 조정대상지역 (2년 거주요건)', type: 'check', wide: true, show: () => isOrigMember() && S.amounts.redev?.houseStatus !== 'two' },
+    ] },
   { title: '⑦ 감면 · 기신고 · 가산세 · 분납', note: '해당 없으면 비워 둡니다.', fields: [
     { p: 'adjust.prevIncome', label: '같은 해 이미 신고한 양도소득금액 (⑤)', type: 'money' },
     { p: 'adjust.prevTax', label: '기신고·결정·경정세액 (⑰)', type: 'money' },
@@ -239,7 +260,8 @@ function renderForm() {
 }
 
 /** 화면 구성이 달라지는 칸 (값이 바뀌면 입력 화면을 다시 그린다) */
-const RERENDER = new Set(['filing.type', 'filing.byAgent', 'asset.kind', 'amounts.acqType', 'house.isWvr', 'house.isAdj', 'house.ownCount',
+const RERENDER = new Set(['filing.type', 'filing.byAgent', 'asset.kind', 'amounts.acqType',
+  'amounts.redev.memberType', 'amounts.redev.settle', 'amounts.redev.houseStatus', 'house.isWvr', 'house.isAdj', 'house.ownCount',
   'house.landtradeApply', 'adjust.reductionTax', 'efile.acqReg.purpose']);
 
 function onInput(e) {
@@ -408,6 +430,9 @@ function sch1Sheet(ret) {
       ${row('㉔ 취득 시 건물 / ㉕ 토지 / 합계', `${won(s.stdAcq.bldg)} / ${won(s.stdAcq.land)} / ${won(s.stdAcq.total)}`)}` : ''}
     </table>
     <p class="tr-note">필요경비 계산 근거: ${esc(s.expenseBasis)}. 장기보유특별공제 코드 ${s.ltdCode} — ${esc(LTD_CODES[s.ltdCode])}</p>
+    ${s.redev ? `<p class="tr-note"><b>조합원입주권 계산 (${s.redev.memberType === 'original' ? '원조합원' : '승계조합원'})</b> —
+      ${s.redev.segments.map((x) => `${esc(x.label)} ${won(x.gain)}`).join(' · ')}<br>
+      ${s.redev.ltdRows.map((x) => `${esc(x.label)}: ${esc(x.detail || '-')}${x.amount ? ` → 공제 ${won(x.amount)}` : ''}`).join('<br>')}</p>` : ''}
   </div>`;
 }
 

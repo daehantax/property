@@ -9,6 +9,7 @@
  */
 
 import { calcRedevTransferTax, EXPENSE_ITEMS } from '../../core/redev-transfer-tax.js';
+import { createRecord, redevInputToCalc } from '../../core/transfer-record.js';
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Math.round(Number(n)).toLocaleString('ko-KR');
@@ -27,6 +28,22 @@ const KOREAN_UNIT = (n) => {
 };
 
 let mode = 'newhouse';
+let lastInput = null;   // 마지막 계산 입력값 (조합원입주권 → 계산 기록 내려받기용)
+let lastResult = null;
+
+/** 조합원입주권 계산을 「계산 기록」 파일(JSON)로 내려받는다 — 양도세 신고서 화면에서 불러온다 */
+function downloadRecord() {
+  if (!lastInput || !lastResult?.ok || lastInput.mode !== 'inway') return;
+  const rec = createRecord(redevInputToCalc(lastInput), lastResult);
+  const name = `양도세계산기록_입주권_${rec.createdAt.replace(/[-:]/g, '').replace(' ', '-')}_${rec.id}.json`;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(rec, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  const m = $('recordMsg');
+  if (m) m.textContent = `내려받았습니다 (${name})`;
+}
 
 const FLOW = {
   inway: `<b>조합원입주권 양도</b> — 관리처분계획인가 후 준공 전에 입주권 상태로 파는 경우입니다.
@@ -316,16 +333,21 @@ function render(r) {
     ${r.notes.length ? `<div class="notes"><b style="font-size:14px;color:#7d6608">확인할 점</b><ul style="padding-left:18px;margin:6px 0 0">${r.notes.map((x) => `<li>${x}</li>`).join('')}</ul></div>` : ''}
     <div class="lawref"><b>근거</b> (책 = 국세청 「2026 주택과 세금」)<br>${r.lawRef.join('<br>')}</div>
     <div class="muted">※ 참고용 계산입니다. 세대 판정, 일시적 2주택 등 특례 충족 여부, 평가액 변경, 1+1 분양, 감면, 세제개편안(2027년 이후 양도분) 등은 반영되지 않을 수 있어 실제 신고 전 세무 전문가 확인이 필요합니다.</div>
+    ${r.mode === 'inway' ? `<div class="notes" style="background:#eef6ff;border-color:#9cc3ea"><b style="font-size:14px">🗂 신고서로 넘기기</b>
+      <p style="margin:6px 0">이 계산을 <b>계산 기록 파일</b>로 내려받으면 「양도세 신고서·전자신고」 화면에서 불러와 신고서(자산종류: 조합원입주권)를 채울 수 있습니다.
+      기록에는 금액·날짜·판정값만 들어가고 성명·주민등록번호는 들어가지 않습니다.</p>
+      <button type="button" class="btn-primary" id="saveRecordBtn">⬇ 계산 기록 내려받기</button> <span id="recordMsg"></span></div>` : ''}
     <button class="btn-print" id="printBtn">🖨 계산 내역 인쇄 / PDF 저장</button>`;
   $('empty').style.display = 'none';
   box.style.display = 'block';
   $('printBtn').addEventListener('click', () => window.print());
+  if ($('saveRecordBtn')) $('saveRecordBtn').addEventListener('click', downloadRecord);
 }
 
 function calc() {
   const { expenses, capexList } = collectExpenses();
   const yes = (id) => v(id) === '1';
-  const r = calcRedevTransferTax({
+  const input = {
     mode,
     memberType: v('memberType'),
     settle: v('settle'),
@@ -354,7 +376,9 @@ function calc() {
       newHouseLiveYears: n($('r-newlive')),
       soldWithin3y: yes('r-sold'),
     },
-  });
+  };
+  const r = calcRedevTransferTax(input);
+  lastInput = input; lastResult = r;
   render(r);
 }
 
