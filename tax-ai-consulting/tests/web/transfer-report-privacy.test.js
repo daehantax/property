@@ -14,12 +14,24 @@ const FILES = [
   'src/web/static/transfer-report.js', 'src/core/transfer-return.js',
   'src/core/efile/transfer-efile.js', 'src/core/efile/cp949.js', 'src/core/efile/transfer-efile-layout.js',
   'src/core/transfer-record.js', 'src/core/efile/efile-required.js', 'src/core/efile/bjd-address.js', 'src/core/efile/bjd-table.js',
+  'src/core/transfer-case-box.js', 'src/web/static/drive-config.js',
 ];
+// 밖으로 연결하는 유일한 모듈 — 구글 로그인·드라이브·Picker 전용
+const DRIVE = 'src/web/static/drive-box.js';
 
-describe('양도세 신고서 — 인적사항이 밖으로 나가지 않는 설계', () => {
-  it('서버로 보내는 기능을 쓰지 않는다', () => {
+describe('양도세 신고서 — 인적사항이 밖으로 나가지 않는 설계 (구글 드라이브 저장만 예외)', () => {
+  it('서버로 보내는 기능을 쓰지 않는다 (구글 드라이브 모듈만 예외)', () => {
     const banned = /\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|new\s+Image\s*\(|importScripts|navigator\.serviceWorker/;
     for (const f of FILES) expect(code(f), f).not.toMatch(banned);
+  });
+  it('구글 드라이브 모듈은 정해진 구글 주소 세 곳에만 연결한다', () => {
+    const src = code(DRIVE);
+    const urls = [...src.matchAll(/https?:\/\/[^\s'"`)]+/g)].map((m) => new URL(m[0]).host);
+    expect(urls.length).toBeGreaterThan(0);
+    for (const h of urls) expect(['accounts.google.com', 'www.googleapis.com', 'apis.google.com'], h).toContain(h);
+    expect(src).not.toMatch(/XMLHttpRequest|WebSocket|sendBeacon|EventSource|localStorage|sessionStorage|indexedDB|document\.cookie|console\./);
+    expect(src).toContain("auth/drive.file'");          // 권한은 drive.file 하나
+    expect(src).not.toMatch(/auth\/drive'|auth\/drive\.(readonly|metadata|appdata)/);
   });
   it('브라우저 저장소·쿠키·주소에 값을 남기지 않는다', () => {
     const banned = /localStorage|sessionStorage|indexedDB|document\.cookie|history\.(push|replace)State|location\.(hash|search|href)\s*=/;
@@ -30,8 +42,13 @@ describe('양도세 신고서 — 인적사항이 밖으로 나가지 않는 설
   });
   it('HTML: 외부 연결을 막는 보안정책 · 검색 제외 · 외부 리소스 없음', () => {
     const html = read('src/web/static/transfer-report.html');
-    expect(html).toMatch(/Content-Security-Policy[^>]*connect-src 'none'/);
-    expect(html).toMatch(/script-src 'self'/);
+    const csp = html.match(/Content-Security-Policy" content="([^"]+)"/)[1];
+    const dir = (k) => (csp.split(';').map((x) => x.trim()).find((x) => x.startsWith(`${k} `)) || '').split(/\s+/).slice(1);
+    // 외부 통신은 구글 드라이브 API·로그인뿐
+    expect(dir('connect-src').sort()).toEqual(['https://accounts.google.com/gsi/', 'https://www.googleapis.com']);
+    expect(dir('script-src')).toEqual(["'self'", 'https://accounts.google.com/gsi/client', 'https://apis.google.com', 'https://www.gstatic.com']);
+    expect(dir('frame-src')).toEqual(['https://accounts.google.com/gsi/', 'https://docs.google.com']);
+    expect(dir('default-src')).toEqual(["'none'"]);
     expect(html).toMatch(/form-action 'none'/);
     expect(html).toMatch(/name="referrer" content="no-referrer"/);
     expect(html).toMatch(/name="robots" content="noindex/);
