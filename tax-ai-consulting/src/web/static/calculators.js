@@ -15,6 +15,7 @@ import { calcPropertyTax }   from '../../core/property-tax.js';
 import { calcAggrTax, calcAggrTaxCouple, compareAggrTaxReform2026 } from '../../core/comprehensive-tax.js';
 import { renderCalcSteps }   from '../../report/calc-steps.js';
 import { createRecord }      from '../../core/transfer-record.js';
+import { calcCtaReduction, CTA_REDUCTIONS } from '../../core/cta-reductions.js';
 import { marked }            from 'marked';
 
 const $ = (id) => document.getElementById(id);
@@ -46,6 +47,8 @@ const isoOf = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getD
 const TODAY = isoOf(new Date());
 const yearsAgo = (n) => { const d = new Date(); d.setFullYear(d.getFullYear() - n); return isoOf(d); };
 const isHouse = (v) => v.assetType === '주택';
+const yn = (name, label) => sel(name, label, [{ value: 'no', label: '아니오' }, { value: 'yes', label: '예' }], 'no');
+const ctaIs = (k) => (v) => v.ctaKind === k;
 
 /**
  * 계산기 정의. 각 항목:
@@ -85,7 +88,8 @@ const CALCULATORS = [
     id: 'transfer', name: '양도소득세', group: 'transfer',
     intro: '<b>주택·토지·건물·분양권</b>의 양도소득세를 계산합니다(조합원입주권은 「재개발·재건축 양도세」 계산기).  취득일·양도일을 달력에서 고르면 보유기간이 자동 계산되고, '
       + '취득세·중개수수료·자본적 지출 등 필요경비를 항목별로 넣을 수 있습니다. '
-      + '비사업용 토지 추가과세(+10%p), 단기양도·미등기 세율, 1세대1주택 비과세(12억), 조정지역 다주택 중과를 반영합니다.',
+      + '비사업용 토지 추가과세(+10%p), 단기양도·미등기 세율, 1세대1주택 비과세(12억), 조정지역 다주택 중과를 반영합니다. '
+      + '8년 자경농지·농지대토·공익사업 수용·장기임대주택 감면(조특법)은 요건·감면율·감면종합한도·농어촌특별세까지 계산합니다.',
     fields: [
       section('① 양도 자산'),
       sel('assetType', '자산 유형', [
@@ -136,6 +140,50 @@ const CALCULATORS = [
         int('ownCount', '보유 주택수 (중과 판정 주택수)', 2),
         sel('isAdj', '양도 당시 조정대상지역 (다주택 중과)', [{ value: 1, label: '조정지역' }, { value: 0, label: '비조정지역' }], 1),
       ),
+      ...when((v) => v.assetType !== '분양권' && v.unregistered !== 1,
+        section('⑤ 조특법 감면', '해당하면 고르세요. 요건·감면율·감면종합한도(§133)·농어촌특별세를 법령대로 계산합니다.'),
+        sel('ctaKind', '감면 종류', [
+          { value: '', label: '해당 없음' },
+          ...Object.entries(CTA_REDUCTIONS).map(([k, c]) => ({ value: k, label: `${c.label} (${c.art}) — ${c.assets.filter((a) => a !== '비사업토지').join('·')}` })),
+        ], ''),
+      ),
+      ...when(ctaIs('farm8'),
+        int('farmYears', '자경기간 (년) — 사업소득+총급여 3,700만원 이상인 해는 빼고', 8),
+        yn('resident', '농지 소재 시·군·구, 연접 시·군·구 또는 30km 이내 거주하며 경작'),
+        yn('directFarm', '직접 경작 (상시 종사 또는 농작업 1/2 이상 자기 노동)'),
+        yn('zonedOver3y', '시의 주거·상업·공업지역에 편입된 지 3년이 지남 (감면 제외)'),
+      ),
+      ...when(ctaIs('swap'),
+        int('prevFarmYears', '종전 농지 거주·경작 기간 (년, 4년 이상)', 4),
+        int('totalFarmYears', '종전 + 새 농지 경작기간 합계 (년, 8년 이상)', 8),
+        yn('timingOk', '새 농지 취득과 종전 농지 양도 사이 1년 이내 (수용 등 2년)'),
+        yn('areaValueOk', '새 농지 면적 2/3 이상 또는 가액 1/2 이상'),
+        yn('newFarmStarted', '1년 안에 새 농지 소재지에 거주하며 경작 시작'),
+      ),
+      ...when(ctaIs('public'),
+        yn('acquired2y', '사업인정고시일(그 전 양도면 양도일)부터 2년 이전에 취득'),
+        money('compCash', '현금 보상액 (15%)', 0),
+        money('compBond', '채권 보상액 (20%)', 0),
+        money('compBond3', '채권 — 3년 이상 만기보유 특약 (35%)', 0),
+        money('compBond5', '채권 — 5년 이상 만기보유 특약 (45%)', 0),
+        yn('selfFarmed', '본인이 직접 경작한 농지 (농특세 비과세)'),
+        yn('sunsetConfirmed', '2027년 이후 양도면 — §77 적용기한 연장을 직접 확인함'),
+      ),
+      ...when(ctaIs('rental97'),
+        yn('nationalHousing', '국민주택 (딸린 토지 건물 연면적 2배 이내)'),
+        yn('builtOk', '1986~2000년 신축 (또는 1985년 이전 신축 미입주 공동주택)'),
+        yn('rentStartBy2000', '2000.12.31 이전 임대 개시'),
+        int('rentYears', '임대기간 (년, 5년 이상 50%·10년 이상 100%)', 5),
+        yn('fullExempt', '건설임대 5년 이상 또는 1995년 이후 취득·미입주 매입임대 5년 이상 (면제)'),
+      ),
+      ...when((v) => !!v.ctaKind && v.assetType !== '분양권' && v.unregistered !== 1,
+        money('reducibleIncome', '감면대상 양도소득금액 — 0이면 전액 (주거지역 편입 등 일부만 감면이면 입력)', 0),
+        money('priorYear', '올해 먼저 판 자산에서 같은 한도로 감면받은 세액', 0),
+        money('prior4', '직전 4년 동안 같은 한도로 감면받은 세액 합계', 0),
+      ),
+      ...when(ctaIs('swap'),
+        money('priorSwap', '위 두 금액 중 농지대토 감면분 (5년 1억원 한도)', 0),
+      ),
     ],
     // 입력이 바뀔 때마다 보유기간·필요경비 합계를 바로 보여 준다
     live: (v) => {
@@ -173,7 +221,7 @@ const CALCULATORS = [
       const notes = [];
       if (v.assetType === '토지') {
         notes.push('사업용 여부는 <b>기간 기준</b>으로 판정합니다 — ① 양도일 직전 3년 중 2년 이상, ② 직전 5년 중 3년 이상, ③ 보유기간의 60% 이상 중 하나라도 사업에 사용했으면 사업용 (시행령 §168의6). 해당하지 않으면 「비사업용 토지」로 바꿔 계산하세요.');
-        notes.push('8년 자경농지 감면(조특법 §69)·농지대토 감면·공익사업 수용 감면은 반영하지 않았습니다.');
+        if (!v.ctaKind) notes.push('8년 자경농지(조특법 §69)·농지대토(§70)·공익사업 수용(§77) 감면에 해당하면 「⑤ 조특법 감면」에서 고르세요.');
       }
       if (v.assetType === '비사업토지') {
         notes.push('비사업용 토지는 기본세율에 <b>10%p를 더한 세율</b>(16~55%)을 적용합니다. 장기보유특별공제(연 2%, 최대 30%)는 현행법상 그대로 적용됩니다.');
@@ -212,11 +260,47 @@ const CALCULATORS = [
         };
       };
 
+      // 조특법 감면 (자경농지·농지대토·공익사업 수용·장기임대주택) — 소득세법 §90① 세액감면방식 + §133 한도 + 농특세
+      const applyCta = (r) => {
+        if (!v.ctaKind || v.assetType === '분양권' || v.unregistered === 1) return null;
+        const b = r.breakdown;
+        const taxBase = Math.floor(b.appliedIncome);
+        const c = calcCtaReduction({
+          ...v, kind: v.ctaKind, assetKind: v.assetType, saleDate: v.saleDate,
+          computedTax: r.transferTax, taxBase, basicDeduct: b.basicDeduct, income: taxBase + b.basicDeduct,
+          reducibleIncome: v.reducibleIncome > 0 ? v.reducibleIncome : '',
+        });
+        const localRed = Math.floor(c.amount / 10);
+        const after = r.transferTax - c.amount;
+        const total = after + Math.floor(r.transferTax * 0.1) - localRed + c.rural.tax;
+        const li = (t) => `<li>${t}</li>`;
+        const html = c.applies
+          ? `<div class="req-box ok"><h4>✅ ${c.art} ${c.label} — 감면세액 ${won(c.amount)}</h4><ul>
+              ${li(`감면세액 = 산출세액 ${won(r.transferTax)} × (감면대상 소득금액 ${won(c.reducibleIncome)} − 기본공제 ${won(b.basicDeduct)}) ÷ 과세표준 ${won(taxBase)} × 감면율 ${Number((c.rate * 100).toFixed(2))}% = ${won(c.gross)} (소득세법 §90①)`)}
+              ${c.capCut ? li(`<b>감면종합한도 초과로 ${won(c.capCut)}은 감면하지 않습니다.</b>`) : ''}
+              ${li(`농어촌특별세 ${won(c.rural.tax)} — ${c.rural.reason}`)}
+              ${li(`지방소득세는 감면세액의 10%(${won(localRed)})를 줄여 계산했습니다 — 지방소득세 감면 여부는 위택스 신고 때 직접 확인하세요.`)}
+              ${c.notes.map(li).join('')}
+              ${li(`직접 확인: ${c.unverified.join(', ')}. 감면신청서를 따로 내야 합니다.`)}
+            </ul></div>`
+          : `<div class="req-box fail"><h4>⚠️ ${c.art} ${c.label} — 요건이 맞지 않아 감면하지 않았습니다</h4><ul>${c.fails.map(li).join('')}</ul></div>`;
+        return { c, html, after, total, localRed };
+      };
+
       const plain = (isWvr) => {
         const r = calc(isWvr);
+        const red = applyCta(r);
+        if (red && red.c.applies) {
+          return {
+            headline: red.total, headlineLabel: `감면 후 양도소득세 + 지방소득세${red.c.rural.tax ? ' + 농어촌특별세' : ''} 합계`,
+            sub: `양도소득세 ${won(red.after)} (산출 ${won(r.transferTax)} − ${red.c.short} 감면 ${won(red.c.amount)}) + 지방소득세 ${won(Math.floor(r.transferTax * 0.1) - red.localRed)}${red.c.rural.tax ? ` + 농특세 ${won(red.c.rural.tax)}` : ''}${tags(r.breakdown)}`,
+            extraHtml: red.html + noteHtml,
+            computation: { kind: 'transfer', label: `양도소득세 (${r.breakdown.assetLabel}) — 감면 전 계산`, result: r },
+          };
+        }
         return {
           headline: r.total, headlineLabel: '양도소득세 + 지방소득세 합계',
-          sub: sub(r), extraHtml: noteHtml,
+          sub: sub(r), extraHtml: (red ? red.html : '') + noteHtml,
           computation: { kind: 'transfer', label: `양도소득세 (${r.breakdown.assetLabel})`, result: r },
         };
       };

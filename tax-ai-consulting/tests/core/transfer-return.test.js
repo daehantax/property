@@ -103,6 +103,31 @@ describe('buildTransferReturn — 양도소득세 신고서 (별지 제84호서�
     expect(no.checks.some((c) => c.field === 'adjust.senior' && c.level === 'warn')).toBe(true);
   });
 
+  it('조특법 감면: 8년 자경농지 → ⑪ 자동 계산(§90①), 감면종류 채움, 농특세 비과세', () => {
+    const land = { asset: { kind: '토지', landArea: 1000, bldgArea: 0, saleDate: '2026-10-15' },
+      amounts: { salePrice: 400_000_000, acqType: 'actual', sch3: [{ key: 'buyPrice', amount: 300_000_000 }] } };
+    const plain = buildTransferReturn(bookCase(land));
+    const farm = { kind: 'farm8', farmYears: 10, resident: true, directFarm: true };
+    const r = buildTransferReturn(bookCase({ ...land, adjust: { cta: farm } }));
+    const m = plain.form.main;
+    const expected = Math.floor(m.l10 * Math.min((r.form.sch1.l19 - m.l7) / m.l8, 1));
+    expect(r.form.main.l11).toBe(expected);
+    expect(r.form.main.l11).toBe(m.l10);                         // 이 자산만 양도 → 전액 감면
+    expect(r.form.sch1.reductionKind).toContain('제69조');
+    expect(r.form.sch1.reductionRate).toBe(100);
+    expect(r.form.main.rural.l22).toBe(0);
+    expect(r.summary.reduction.applies).toBe(true);
+    // 공익사업 수용(현금 15%) → 농특세 20% 자동
+    const pub = buildTransferReturn(bookCase({ ...land, adjust: { cta: { kind: 'public', acquired2y: true, compCash: 400_000_000 } } }));
+    expect(pub.form.main.l11).toBe(Math.floor(m.l10 * 0.15));
+    expect(pub.form.main.rural.l22).toBe(pub.form.main.l11);
+    expect(pub.form.main.rural.l24).toBe(Math.floor(pub.form.main.l11 * 0.2));
+    // 요건 미충족 → 감면 없이 경고
+    const no = buildTransferReturn(bookCase({ ...land, adjust: { cta: { ...farm, farmYears: 5 } } }));
+    expect(no.form.main.l11).toBe(0);
+    expect(no.checks.some((c) => c.field === 'adjust.cta' && c.level === 'warn')).toBe(true);
+  });
+
   it('미등기 양도: 70% · 기본공제·장특공 없음 (세율구분 30)', () => {
     const r = buildTransferReturn(bookCase({
       asset: { kind: '토지', landArea: 100, bldgArea: 0, unregistered: true },

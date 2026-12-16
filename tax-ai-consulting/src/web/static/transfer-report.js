@@ -24,6 +24,7 @@ import {
   recordToReturnPatch, localTaxSheet,
 } from '../../core/transfer-record.js';
 import { efileMissing, isEfileRequired } from '../../core/efile/efile-required.js';
+import { ctaOptionsFor } from '../../core/cta-reductions.js';
 import { buildBjdIndex, parseAddress, decodeBjdTable } from '../../core/efile/bjd-address.js';
 import { BJD_DATA, BJD_SOURCE } from '../../core/efile/bjd-table.js';
 import {
@@ -58,7 +59,13 @@ const blank = () => ({
     penFile: '', penPay: '', installment: '',
     // 고령 1주택자 등 비수도권 이주 감면 (2026.12 신설 — 요건은 보도 기준, 조문 확인 전)
     senior: { apply: false, age: '', oneHouse: false, metro: false, stay2Now: false, stay5Total: false,
-      thirdParty: false, relocate: false, buyNonMetro: false } },
+      thirdParty: false, relocate: false, buyNonMetro: false },
+    // 조특법 감면 (자경농지 §69·농지대토 §70·공익사업 수용 §77·장기임대주택 §97) — 요건·감면율·한도·농특세 자동 계산
+    cta: { kind: '', reducibleIncome: '', priorYear: '', prior4: '', priorSwap: '',
+      farmYears: '', resident: false, directFarm: false, zonedOver3y: false,
+      prevFarmYears: '', timingOk: false, areaValueOk: false, newFarmStarted: false, totalFarmYears: '',
+      acquired2y: false, compCash: '', compBond: '', compBond3: '', compBond5: '', selfFarmed: false, sunsetConfirmed: false,
+      nationalHousing: false, builtOk: false, rentStartBy2000: false, rentYears: '', fullExempt: false } },
   efile: { userId: '', variant: 'office', stdKind: '',
     taxpayerAddr: { bjdCode: '', lot: '', mountain: false, aptName: '', aptDong: '', aptHo: '' },
     assetAddr: { bjdCode: '', lot: '', mountain: false, aptName: '', aptDong: '', aptHo: '' },
@@ -99,6 +106,11 @@ const lateOrAmended = () => S.filing.type === 'late' || S.filing.type === 'amend
 const seniorShown = () => S.asset.kind === '주택' && String(S.asset.saleDate || '') >= '2027-01-01';
 const seniorOn = () => seniorShown() && !!S.adjust.senior?.apply;
 const notActual = () => S.amounts.acqType !== 'actual';
+const ctaOpts = () => [{ value: '', label: '해당 없음 (감면세액을 직접 입력하거나 감면 없음)' },
+  ...ctaOptionsFor(S.asset.kind).map((o) => ({ value: o.key, label: o.label }))];
+const ctaShown = () => ctaOptionsFor(S.asset.kind).length > 0;
+const ctaOn = () => ctaOptionsFor(S.asset.kind).some((o) => o.key === S.adjust.cta?.kind);
+const ctaIs = (k) => () => ctaOn() && S.adjust.cta.kind === k;
 
 const SECTIONS = [
   { title: '① 신고 구분', fields: [
@@ -186,9 +198,35 @@ const SECTIONS = [
     { p: 'adjust.senior.thirdParty', label: '특수관계인이 아닌 사람에게 양도', type: 'check', show: seniorOn },
     { p: 'adjust.senior.relocate', label: '양도 후 6개월 안에 본인·배우자 비수도권 이주(주민등록·실거주)', type: 'check', wide: true, show: seniorOn },
     { p: 'adjust.senior.buyNonMetro', label: '(60세 미만) 비수도권으로 이주하며 주택 취득 — 세부 요건 직접 확인', type: 'check', wide: true, show: () => seniorOn() && String(S.adjust.senior.age).trim() !== '' && Number(S.adjust.senior.age) < 60 },
-    { p: 'adjust.reductionTax', label: '감면세액 (⑪) — 이주 감면을 체크했으면 비워 두면 자동 계산', type: 'money' },
+    { p: 'adjust.cta.kind', label: '조특법 감면 (자경농지·농지대토·공익사업 수용·장기임대주택) — 고르면 요건·감면율·감면종합한도·농특세를 자동 계산', type: 'select', wide: true, options: ctaOpts, show: ctaShown },
+    { p: 'adjust.cta.farmYears', label: '자경기간 (년) — 사업소득+총급여 3,700만원 이상인 해는 빼고', type: 'int', show: ctaIs('farm8') },
+    { p: 'adjust.cta.resident', label: '농지 소재 시·군·구, 연접 시·군·구 또는 30km 이내 거주하며 경작', type: 'check', wide: true, show: ctaIs('farm8') },
+    { p: 'adjust.cta.directFarm', label: '직접 경작 (상시 종사 또는 농작업 1/2 이상 자기 노동)', type: 'check', wide: true, show: ctaIs('farm8') },
+    { p: 'adjust.cta.zonedOver3y', label: '시의 주거·상업·공업지역에 편입된 지 3년이 지남 (감면 제외)', type: 'check', wide: true, show: ctaIs('farm8') },
+    { p: 'adjust.cta.prevFarmYears', label: '종전 농지 거주·경작 기간 (년, 4년 이상)', type: 'int', show: ctaIs('swap') },
+    { p: 'adjust.cta.totalFarmYears', label: '종전 + 새 농지 경작기간 합계 (년, 8년 이상)', type: 'int', show: ctaIs('swap') },
+    { p: 'adjust.cta.timingOk', label: '새 농지 취득과 종전 농지 양도 사이 1년 이내 (수용 등 2년)', type: 'check', wide: true, show: ctaIs('swap') },
+    { p: 'adjust.cta.areaValueOk', label: '새 농지 면적 2/3 이상 또는 가액 1/2 이상', type: 'check', show: ctaIs('swap') },
+    { p: 'adjust.cta.newFarmStarted', label: '1년 안에 새 농지 소재지에 거주하며 경작 시작', type: 'check', show: ctaIs('swap') },
+    { p: 'adjust.cta.acquired2y', label: '사업인정고시일(그 전 양도면 양도일)부터 2년 이전에 취득', type: 'check', wide: true, show: ctaIs('public') },
+    { p: 'adjust.cta.compCash', label: '현금 보상액 (15%)', type: 'money', show: ctaIs('public') },
+    { p: 'adjust.cta.compBond', label: '채권 보상액 (20%)', type: 'money', show: ctaIs('public') },
+    { p: 'adjust.cta.compBond3', label: '채권 — 3년 이상 만기보유 특약 (35%)', type: 'money', show: ctaIs('public') },
+    { p: 'adjust.cta.compBond5', label: '채권 — 5년 이상 만기보유 특약 (45%)', type: 'money', show: ctaIs('public') },
+    { p: 'adjust.cta.selfFarmed', label: '본인이 직접 경작한 농지 (농특세 비과세)', type: 'check', show: ctaIs('public') },
+    { p: 'adjust.cta.sunsetConfirmed', label: '2027년 이후 양도 — §77 적용기한 연장을 직접 확인함', type: 'check', wide: true, show: () => ctaIs('public')() && String(S.asset.saleDate || '') > '2026-12-31' },
+    { p: 'adjust.cta.nationalHousing', label: '국민주택 (딸린 토지 건물 연면적 2배 이내)', type: 'check', show: ctaIs('rental97') },
+    { p: 'adjust.cta.builtOk', label: '1986~2000년 신축 (또는 1985년 이전 신축 미입주 공동주택)', type: 'check', wide: true, show: ctaIs('rental97') },
+    { p: 'adjust.cta.rentStartBy2000', label: '2000.12.31 이전 임대 개시', type: 'check', show: ctaIs('rental97') },
+    { p: 'adjust.cta.rentYears', label: '임대기간 (년, 5년 이상 50%·10년 이상 100%)', type: 'int', show: ctaIs('rental97') },
+    { p: 'adjust.cta.fullExempt', label: '건설임대 5년 이상 또는 1995년 이후 취득·미입주 매입임대 5년 이상 (면제)', type: 'check', wide: true, show: ctaIs('rental97') },
+    { p: 'adjust.cta.reducibleIncome', label: '감면대상 양도소득금액 — 비우면 이 자산 전액 (주거지역 편입 등 일부만 감면이면 입력)', type: 'money', show: ctaOn },
+    { p: 'adjust.cta.priorYear', label: '올해 먼저 판 자산에서 같은 한도로 감면받은 세액', type: 'money', show: ctaOn },
+    { p: 'adjust.cta.prior4', label: '직전 4년 동안 같은 한도로 감면받은 세액 합계', type: 'money', show: ctaOn },
+    { p: 'adjust.cta.priorSwap', label: '위 두 금액 중 농지대토 감면분 (농지대토 5년 1억원 한도)', type: 'money', show: ctaIs('swap') },
+    { p: 'adjust.reductionTax', label: '감면세액 (⑪) — 위 감면을 골랐거나 이주 감면을 체크했으면 비워 두면 자동 계산', type: 'money' },
     { p: 'adjust.reductionKind', label: '감면 종류 (근거 조문)', type: 'text', show: () => Number(String(S.adjust.reductionTax).replace(/\D/g, '')) > 0 },
-    { p: 'adjust.ruralBase', label: '농어촌특별세 과세 대상 감면세액 (20%)', type: 'money', show: () => Number(String(S.adjust.reductionTax).replace(/\D/g, '')) > 0 },
+    { p: 'adjust.ruralBase', label: '농어촌특별세 과세 대상 감면세액 (20%) — 조특법 감면을 골랐으면 비워 두면 자동', type: 'money', show: () => Number(String(S.adjust.reductionTax).replace(/\D/g, '')) > 0 || ctaOn() },
     { p: 'adjust.penFile', label: '무(과소)신고가산세 직접 입력 (비우면 자동)', type: 'money', show: lateOrAmended },
     { p: 'adjust.penPay', label: '납부지연가산세 직접 입력 (비우면 자동)', type: 'money', show: lateOrAmended },
     { p: 'adjust.installment', label: '분납할 세액 (비우면 분납 없음 · 「한도」는 max 입력)', type: 'text' },
@@ -244,7 +282,7 @@ function fieldHtml(f) {
   }
   let input;
   if (f.type === 'select') {
-    input = `<select id="${id}" data-p="${f.p}" data-t="select">${f.options.map((o) => `<option value="${esc(o.value)}"${String(v) === String(o.value) ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
+    input = `<select id="${id}" data-p="${f.p}" data-t="select">${(typeof f.options === 'function' ? f.options() : f.options).map((o) => `<option value="${esc(o.value)}"${String(v) === String(o.value) ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
   } else if (f.type === 'date') {
     input = `<input type="date" id="${id}" data-p="${f.p}" data-t="date" value="${esc(v)}" min="1950-01-01" max="2099-12-31">`;
   } else if (f.type === 'rrn') {
@@ -343,7 +381,7 @@ function renderForm() {
 /** 화면 구성이 달라지는 칸 (값이 바뀌면 입력 화면을 다시 그린다) */
 const RERENDER = new Set(['filing.type', 'filing.byAgent', 'asset.kind', 'amounts.acqType',
   'amounts.redev.memberType', 'amounts.redev.settle', 'amounts.redev.houseStatus', 'house.isWvr', 'house.isAdj', 'house.ownCount',
-  'house.landtradeApply', 'adjust.reductionTax', 'adjust.senior.apply', 'adjust.senior.age', 'asset.saleDate', 'efile.acqReg.purpose']);
+  'house.landtradeApply', 'adjust.reductionTax', 'adjust.senior.apply', 'adjust.senior.age', 'adjust.cta.kind', 'asset.saleDate', 'efile.acqReg.purpose']);
 
 function onInput(e) {
   const el = e.target;
@@ -412,6 +450,8 @@ function collect() {
     adjust: { ...a, penaltyManual: lateOrAmended() ? manual : {}, convertedPenaltyBase: convOk ? a.convertedPenaltyBase : '',
       // 이주 감면: 화면에 보일 때만 넣고, 한도 안분 비율은 양도 지분으로 계산
       senior: seniorOn() ? { ...a.senior, share: (Number(S.asset.shareNum) || 1) / (Number(S.asset.shareDen) || 1) } : { apply: false },
+      // 조특법 감면: 자산 종류에 맞는 감면을 골랐을 때만 넣는다
+      cta: ctaOn() ? { ...a.cta } : { kind: '' },
       installment: String(a.installment).trim().toLowerCase() === 'max' || a.installment === '한도' ? 'max' : a.installment },
     efile: { ...S.efile, writtenDate: S.filing.filingDate },
   });
