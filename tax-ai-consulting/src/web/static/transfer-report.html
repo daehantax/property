@@ -54,6 +54,7 @@
   .chk-list .error { background: #fdedec; border: 1px solid #f5b7b1; color: #7b241c; }
   .chk-list .warn { background: #fef5e7; border: 1px solid #f5cba7; color: #7e5109; }
   .chk-list .info { background: #eef2f6; border: 1px solid #d3dae1; color: #34495e; }
+  .chk-list .ok { background: #e9f7ef; border: 1px solid #a9dfbf; color: #1e5631; }
   .tr-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 20px 0 10px; }
   .tr-tabs button { padding: 8px 14px; border: 1px solid #d3dae1; border-radius: 9px; background: #fff; font-family: inherit;
     font-size: 14px; font-weight: 700; color: #34495e; cursor: pointer; }
@@ -127,6 +128,8 @@
       <button type="button" class="btn-sub btn-danger" id="clearBtn">모두 지우기</button>
       <span id="toolMsg"></span>
     </div>
+    <input type="file" id="recFile" accept=".json,application/json" multiple hidden>
+    <div id="trRecords"></div>
     <div id="trForm"></div>
     <button type="button" class="btn-primary" id="calcBtn" style="margin-top:22px">신고서 작성하기</button>
   </div>

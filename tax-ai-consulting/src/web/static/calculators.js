@@ -14,6 +14,7 @@ import { judgeExemptRequirementByYears } from '../../core/single-house-exempt.js
 import { calcPropertyTax }   from '../../core/property-tax.js';
 import { calcAggrTax, calcAggrTaxCouple, compareAggrTaxReform2026 } from '../../core/comprehensive-tax.js';
 import { renderCalcSteps }   from '../../report/calc-steps.js';
+import { createRecord }      from '../../core/transfer-record.js';
 import { marked }            from 'marked';
 
 const $ = (id) => document.getElementById(id);
@@ -578,6 +579,21 @@ const CALCULATORS = [
 ];
 
 let activeId = CALCULATORS[0].id;
+let lastRecordSource = null;   // 마지막 양도소득세 계산 { v: 입력값, r: 엔진 결과 } — 계산 기록 내려받기용
+
+/** 마지막 양도소득세 계산을 계산 기록 파일(JSON)로 내려받는다 */
+function downloadRecord() {
+  if (!lastRecordSource) return;
+  const rec = createRecord(lastRecordSource.v, lastRecordSource.r);
+  const name = `양도세계산기록_${rec.createdAt.replace(/[-:]/g, '').replace(' ', '-')}_${rec.id}.json`;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(rec, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  const m = $('recordMsg');
+  if (m) m.textContent = `내려받았습니다 (${name})`;
+}
 const activeCalc = () => CALCULATORS.find((c) => c.id === activeId);
 
 function fieldHtml(f) {
@@ -628,6 +644,7 @@ function renderForm() {
   renderTabs();
   refreshForm();
   // 이전 결과 감추기
+  lastRecordSource = null;
   $('result').style.display = 'none';
   $('empty').style.display = 'block';
 }
@@ -660,6 +677,13 @@ function calculate() {
     return;
   }
   const comps = out.computations ?? [out.computation];
+  // 양도소득세 계산기: 이 계산을 「계산 기록」으로 남겨 신고서 화면으로 넘길 수 있게 한다
+  // (1세대1주택 요건을 못 갖춰 전액 과세로 계산했으면 기록에도 「기타」로 남겨 신고서가 비과세를 적용하지 않게 한다)
+  if (calc.id === 'transfer') {
+    const rv = collect();
+    if (/비과세 요건 미충족/.test(comps[0].label || '')) rv.isWvr = '기타';
+    lastRecordSource = { v: rv, r: comps[0].result };
+  } else lastRecordSource = null;
   const stepsMd = renderCalcSteps(
     comps.map((c, i) => ({ caseNo: i, ...c })),
     { heading: '### 계산 내역' },
@@ -675,6 +699,11 @@ function calculate() {
     ${out.extraHtml ?? ''}
     <div class="steps">${marked.parse(stepsMd, { async: false })}</div>
     ${lawRef.length ? `<div class="lawref"><b>근거 법령</b><br>${lawRef.join('<br>')}</div>` : ''}
+    ${lastRecordSource ? `<div class="note-box" id="recordBox"><h4>🗂 계산 기록으로 남기기</h4>
+      <p>이 계산을 <b>계산 기록 파일</b>로 내려받아 두면, 「양도세 신고서·전자신고」 화면에서 불러와 신고서를 바로 채울 수 있습니다.
+      같은 사람을 여러 번 계산했다면 계산할 때마다 따로 남기세요(덮어쓰지 않습니다). 처음 상태는 <b>상담용</b>이고, 신고서 화면에서 신고할 하나를 <b>신고 예정</b>으로 정합니다.
+      기록에는 금액·날짜·주택 판정값만 들어가고 성명·주민등록번호는 들어가지 않습니다.</p>
+      <button type="button" class="btn-primary" id="saveRecordBtn">⬇ 계산 기록 내려받기</button> <span id="recordMsg"></span></div>` : ''}
     <div class="disclaimer">※ 참고용 계산이며, 실제 신고 전 세무 전문가 확인이 필요합니다. (기준: 2026.5.10 시행분 ·
       <a href="law-updates.html#audit">엔진 세법 검증표 보기</a>)</div>
   `;
@@ -702,6 +731,7 @@ $('calcTabs').addEventListener('click', (e) => {
   renderForm();
 });
 $('calcBtn').addEventListener('click', calculate);
+$('result').addEventListener('click', (e) => { if (e.target.id === 'saveRecordBtn') downloadRecord(); });
 $('fields').addEventListener('input', refreshForm);
 $('fields').addEventListener('change', refreshForm);
 

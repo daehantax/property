@@ -15,6 +15,10 @@ import {
 import {
   buildTransferEfile, describeTransferEfile, REG_PURPOSES, REG_CAUSES, BUYER_RELATIONS, REFUND_BANKS,
 } from '../../core/efile/transfer-efile.js';
+import {
+  RECORD_STATUS, parseRecordFile, addRecords, setRecordStatus, markFiled, sortRecords, sanitizeRecord,
+  recordToReturnPatch, localTaxSheet,
+} from '../../core/transfer-record.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,11 +45,15 @@ const blank = () => ({
     assetAddr: { bjdCode: '', lot: '', mountain: false, aptName: '', aptDong: '', aptHo: '' },
     saleReg: { purpose: 'A1ZZCZ', cause: '0055' }, acqReg: { purpose: 'A1ZZCZ', cause: '0055' },
     refund: { bank: '', account: '' } },
+  // 계산기에서 가져온 계산 기록 (상담용 · 신고 예정 · 신고 완료) — 이 암호화 저장 파일 안에만 남는다
+  records: [],
+  activeRecordId: '',
 });
 let S = blank();
 let dirty = false;
 let lastRet = null;
 let lastFileUrl = null;
+let lastFileName = '';
 let printMask = true;
 
 // ── 입력 칸 정의 ─────────────────────────────────────────────────────────────
@@ -504,6 +512,7 @@ function renderResult() {
         <button type="button" data-tab="guide">홈택스 입력 순서표</button>
         <button type="button" data-tab="efile">전자신고 파일</button>
         <button type="button" data-tab="submit">기한 · 제출 안내</button>
+        <button type="button" data-tab="local">지방소득세 (위택스)</button>
       </div>
       <div class="tr-tools" id="printTools">
         <button type="button" class="btn-sub" id="printMasked">🖨 인쇄 — 주민번호 뒷자리 가림 (보관·고객 확인용)</button>
@@ -517,6 +526,7 @@ function renderResult() {
       <div class="tr-pane noprint panel" data-pane="guide" hidden>${guideHtml(ret, input)}</div>
       <div class="tr-pane noprint panel" data-pane="efile" hidden>${efilePanel()}</div>
       <div class="tr-pane noprint panel" data-pane="submit" hidden>${submitGuide(ret)}</div>
+      <div class="tr-pane noprint panel" data-pane="local" hidden>${localPanel(ret)}</div>
     </div>`;
   paintMain();
 }
@@ -541,6 +551,98 @@ function doPrint(mask) {
   window.print();
 }
 
+// ── 계산 기록 (계산기 → 신고서) ───────────────────────────────────────────────
+const recLine = (r) => {
+  const c = r.calc;
+  return `${esc(c.assetType)} · 양도 ${esc(c.saleDate || '-')} · 양도가액 ${fmt(c.marketPrice)}원 · 취득가액 ${fmt(c.basePrice)}원`
+    + (c.assetType === '주택' ? ` · ${esc(c.isWvr)}${c.isWvr === '다주택' ? ` ${c.ownCount}주택${c.isAdj ? '(조정)' : ''}` : ''}` : '');
+};
+function recordRow(r) {
+  const badge = { consult: 'info', planned: 'warn', filed: 'ok' }[r.status];
+  const active = r.id === S.activeRecordId ? ' <b style="color:#1a5276">· 지금 신고서에 채워진 기록</b>' : '';
+  const tax = r.status === 'filed' && r.filing
+    ? `신고 ${esc(r.filing.filedAt)} · 양도세 ${fmt(r.filing.transferTax)}원 · 지방소득세 ${fmt(r.filing.localTax)}원 (기한 ${esc(r.filing.localDue || '-')})${r.filing.fileName ? ` · ${esc(r.filing.fileName)}` : ''}`
+    : `계산기 결과 양도세 ${fmt(r.result.transferTax)}원 + 지방소득세 ${fmt(r.result.localTax)}원`;
+  const btns = r.status === 'consult'
+    ? `<button type="button" class="btn-sub" data-rec-plan="${r.id}">신고 예정으로</button>`
+    : r.status === 'planned'
+      ? `<button type="button" class="btn-primary" style="padding:7px 14px" data-rec-fill="${r.id}">신고서에 채우기</button> <button type="button" class="btn-sub" data-rec-consult="${r.id}">상담용으로</button>`
+      : '';
+  return `<li class="${badge}"><b>[${RECORD_STATUS[r.status].label}]</b> ${esc(r.createdAt)} 계산 — ${recLine(r)}<br>
+    <span class="tr-note">${tax}${active}</span>${btns ? `<div style="margin-top:6px">${btns}</div>` : ''}</li>`;
+}
+function renderRecords() {
+  const list = sortRecords(S.records);
+  const planned = list.filter((r) => r.status === 'planned');
+  const others = list.filter((r) => r.status !== 'planned');
+  $('#trRecords').innerHTML = `<div class="tr-sec"><h2>계산 기록 — 신고 예정</h2>
+    <p class="tr-note">양도소득세 계산기에서 내려받은 <b>계산 기록 파일</b>을 가져와, 신고할 하나를 <b>신고 예정</b>으로 정하고 「신고서에 채우기」를 누르세요.
+    신고 예정은 한 번에 하나입니다. 기록은 덮어쓰지 않고 모두 남으며, 「암호 걸어 저장」하면 이 파일 안에 함께 저장됩니다.</p>
+    <ul class="chk-list">${planned.length ? planned.map(recordRow).join('') : '<li class="info">신고 예정 기록이 없습니다. 아래 상담 기록에서 고르거나 계산 기록을 가져오세요.</li>'}</ul>
+    ${others.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700;color:#1a5276">상담용 · 신고 완료 기록 ${others.length}건</summary><ul class="chk-list">${others.map(recordRow).join('')}</ul></details>` : ''}
+    <button type="button" class="btn-sub" id="recImportBtn" style="margin-top:10px">＋ 계산 기록 가져오기</button></div>`;
+}
+async function importRecords(files) {
+  let added = 0, skipped = 0;
+  for (const f of files) {
+    const res = parseRecordFile(await f.text());
+    skipped += res.skipped;
+    const out = addRecords(S.records, res.records);
+    S.records = out.list; added += out.added;
+  }
+  if (added) dirty = true;
+  renderRecords();
+  msg(`계산 기록 ${added}건을 가져왔습니다${skipped ? ` (읽지 못한 파일 ${skipped}건)` : ''}. 신고할 기록을 「신고 예정으로」 바꾸세요.`);
+}
+function changeRecord(id, status) {
+  const res = setRecordStatus(S.records, id, status);
+  if (!res.ok) { msg(res.reason); return; }
+  S.records = res.list;
+  if (status !== 'planned' && S.activeRecordId === id) S.activeRecordId = '';
+  dirty = true;
+  renderRecords();
+}
+function fillFromRecord(id) {
+  const rec = S.records.find((r) => r.id === id);
+  if (!rec || rec.status !== 'planned') return;
+  const patch = recordToReturnPatch(rec);
+  Object.assign(S.asset, patch.asset);
+  Object.assign(S.amounts, patch.amounts);
+  if (patch.house) Object.assign(S.house, patch.house);
+  S.activeRecordId = id;
+  dirty = true;
+  resetResult(true);
+  renderForm(); renderRecords();
+  msg('계산 기록으로 신고서를 채웠습니다. 인적사항·양수인·소재지와 부표 3의 거래상대방·증빙은 직접 입력하세요.');
+}
+/** 전자신고 파일을 만든 뒤, 홈택스 제출을 마쳤으면 누르는 버튼 */
+function markActiveFiled() {
+  if (!lastRet) return;
+  const { ret } = lastRet;
+  const d = new Date();
+  const res = markFiled(S.records, S.activeRecordId, {
+    filedAt: `${today()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`,
+    fileName: lastFileName, transferTax: ret.form.main.l18, localTax: ret.local.tax, localDue: ret.local.due,
+  });
+  if (!res.ok) { msg(res.reason); return; }
+  S.records = res.list;
+  dirty = true;
+  renderRecords();
+  const b = $('#markFiledBtn');
+  if (b) { b.disabled = true; b.textContent = '✔ 신고 완료로 표시했습니다'; }
+  msg('신고 완료로 표시했습니다. 「암호 걸어 저장」으로 기록을 저장해 두세요.');
+}
+
+// ── 개인지방소득세 (양도소득분) — 위택스 입력표 ──────────────────────────────
+function localPanel(ret) {
+  const sh = localTaxSheet(ret);
+  return `<div class="guide">
+    <p class="tr-note">개인지방소득세(양도소득분)는 국세청 전자신고 파일에 들어가지 않습니다. 아래 두 방법 중 하나로 신고·납부합니다.</p>
+    <table class="kv" style="width:100%;border-collapse:collapse">${sh.rows.map(([k, v]) => `<tr><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e3e8ee;font-weight:600">${esc(k)}</th><td style="text-align:right;padding:6px 8px;border-bottom:1px solid #e3e8ee"><code>${esc(v)}</code></td></tr>`).join('')}</table>
+    <ol>${sh.routes.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>
+    <p class="tr-note">위택스 전자신고 파일 규격은 아직 확보하지 못해 파일은 만들지 않습니다. 가산세는 위택스에서 따로 계산됩니다.</p></div>`;
+}
+
 // ── 전자신고 파일 ────────────────────────────────────────────────────────────
 function makeEfile() {
   const out = $('#efileOut');
@@ -557,10 +659,17 @@ function makeEfile() {
     return;
   }
   lastFileUrl = URL.createObjectURL(new Blob([ef.bytes], { type: 'application/octet-stream' }));
+  lastFileName = ef.fileName;
+  const active = S.records.find((r) => r.id === S.activeRecordId);
+  const filedBox = active && active.status === 'planned'
+    ? `<div class="tr-warn" style="margin-top:12px"><b>홈택스에 제출을 마쳤나요?</b> 제출(접수증 확인)까지 끝났으면 이 계산 기록을 신고 완료로 표시하세요. 신고 완료 기록은 잠겨서 바뀌지 않습니다.<br>
+       <button type="button" class="btn-sub" id="markFiledBtn" style="margin-top:8px">홈택스 제출 완료 — 신고 완료로 표시</button></div>`
+    : '';
   const desc = describeTransferEfile(ef.bytes);
   out.innerHTML = `
     <ul class="chk-list"><li class="info"><b>✔ 자체 검증 통과</b> — 레코드 ${ef.lines.length}줄 (${ef.lines.map((l) => `${l.code}:${l.length}바이트`).join(' · ')}), 합계 행·금액 대조, 신고서 대조 완료 · 규격 ${esc(ef.spec.version)}</li>${list(ef.warnings, 'warn')}</ul>
     <p style="margin:12px 0"><a class="btn-primary" id="efileLink" style="display:inline-block;text-decoration:none" href="${lastFileUrl}" download="${esc(ef.fileName)}">⬇ ${esc(ef.fileName)} 내려받기</a></p>
+    ${filedBox}
     <p class="tr-note">파일 이름은 바꾸지 마세요(작성일자 8자리 + C116300 + .01). 홈택스 안내에 따라 <code>C:\\ERSDATA</code> 폴더에 두고 올립니다. 이 파일에는 주민등록번호가 그대로 들어 있습니다.</p>
     <details><summary style="cursor:pointer;font-weight:700;color:#1a5276">파일 내용 미리보기 (주민등록번호는 가림)</summary>
     <div class="ef-pre">${desc.map((r) => `[${r.code} ${esc(r.name)} · ${r.length}바이트]\n${r.cells.map((c) => `  ${c.no}. ${esc(c.name)} = ${esc(c.value)}`).join('\n')}`).join('\n\n')}</div></details>`;
@@ -609,6 +718,13 @@ export function mergeState(base, st) {
   if (buyers && buyers.length) out.buyers = buyers.map((b) => ({ name: '', rrn: '', shareNum: 1, shareDen: 1, relation: 'ZA', ...b }));
   const sch3 = rows(st?.amounts?.sch3, ['key', 'amount', 'vendor', 'bizNo', 'payDate', 'evidence']);
   if (sch3) out.amounts.sch3 = sch3.filter((r) => SCH3_ITEMS.some((it) => it.key === r.key)).map((r) => ({ amount: '', ...r }));
+  if (Array.isArray(out.records)) {   // 계산 기록 목록 (옛 버전 저장 파일에는 없을 수 있다)
+    if (Array.isArray(st?.records)) {
+      const seen = new Set();
+      out.records = st.records.slice(0, 200).map(sanitizeRecord).filter((r) => r && !seen.has(r.id) && seen.add(r.id));
+    }
+    if (!out.records.some((r) => r.id === out.activeRecordId)) out.activeRecordId = '';
+  }
   return out;
 }
 
@@ -657,7 +773,7 @@ async function loadEncrypted(file) {
   try {
     const st = await decryptState(text, pw);
     S = mergeState(blank(), st);
-    renderForm(); resetResult(false); dirty = false;
+    renderForm(); renderRecords(); resetResult(false); dirty = false;
     msg('불러왔습니다.');
   } catch { msg('열지 못했습니다. 암호가 틀렸거나 파일이 손상되었습니다.'); }
 }
@@ -686,7 +802,7 @@ function fillDemo() {
   Object.assign(S.efile, { userId: 'virtualuser' });
   Object.assign(S.efile.taxpayerAddr, { bjdCode: '1111010100', lot: '1' });
   Object.assign(S.efile.assetAddr, { bjdCode: '1111011900', lot: '77-6', aptName: '가상아파트', aptDong: '105', aptHo: '1005' });
-  renderForm();
+  renderForm(); renderRecords();
   dirty = false;
   msg('가상 예시를 채웠습니다(실존 인물·주소가 아닙니다).');
 }
@@ -694,6 +810,7 @@ function fillDemo() {
 // ── 시작 ────────────────────────────────────────────────────────────────────
 function init() {
   renderForm();
+  renderRecords();
   const form = $('#trForm');
   form.addEventListener('input', onInput);
   form.addEventListener('change', onInput);
@@ -715,7 +832,16 @@ function init() {
     else if (t.id === 'printMasked') doPrint(true);
     else if (t.id === 'printFull') doPrint(false);
     else if (t.id === 'efileBtn') makeEfile();
+    else if (t.id === 'markFiledBtn') markActiveFiled();
   });
+  $('#trRecords').addEventListener('click', (e) => {
+    const t = e.target;
+    if (t.id === 'recImportBtn') $('#recFile').click();
+    else if (t.dataset.recPlan) changeRecord(t.dataset.recPlan, 'planned');
+    else if (t.dataset.recConsult) changeRecord(t.dataset.recConsult, 'consult');
+    else if (t.dataset.recFill) fillFromRecord(t.dataset.recFill);
+  });
+  $('#recFile').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importRecords(fs).catch(() => msg('계산 기록을 읽지 못했습니다.')); });
   $('#demoBtn').addEventListener('click', fillDemo);
   $('#saveBtn').addEventListener('click', () => { saveEncrypted().catch(() => msg('저장하지 못했습니다.')); });
   $('#loadBtn').addEventListener('click', () => $('#loadFile').click());
@@ -724,7 +850,7 @@ function init() {
     if (dirty && !window.confirm('입력한 내용을 모두 지울까요?')) return;
     S = blank(); dirty = false;
     resetResult(false);
-    renderForm();
+    renderForm(); renderRecords();
     msg('모두 지웠습니다.');
   });
   // 저장하지 않은 입력이 있으면 창을 닫기 전에 한 번 묻는다

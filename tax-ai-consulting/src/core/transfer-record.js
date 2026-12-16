@@ -1,0 +1,264 @@
+/**
+ * 양도소득세 「계산 기록」 — 계산기와 신고서(전자신고 파일) 화면을 잇는 공통 양식
+ *
+ * 흐름
+ *  1) 양도소득세 계산기(index.html#transfer)에서 계산할 때마다 「계산 기록」 하나를 만든다. 상태는 「상담용」.
+ *     같은 사람을 여러 번 계산해도 덮어쓰지 않고 기록을 따로 남긴다(언제 얼마라고 안내했는지 남도록).
+ *  2) 신고서 화면(transfer-report.html)에서 기록을 가져와 그중 신고할 하나를 「신고 예정」으로 정한다.
+ *     「신고 예정」은 한 번에 하나만 — 다른 기록을 신고 예정으로 바꾸면 이전 것은 상담용으로 돌아간다.
+ *  3) 신고 예정 기록으로 신고서를 채우고 전자신고 파일을 만든다. 홈택스에 제출했으면 「신고 완료」로 바꾼다.
+ *     신고 완료 기록은 잠긴다(상태를 되돌리지 않는다 — 수정신고는 새 기록으로).
+ *
+ * 개인정보 원칙
+ *  - 계산 기록에는 성명·주민등록번호·주소·전화번호를 넣지 않는다. 금액·날짜·주택 판정값만 담는다.
+ *    (그래서 계산기 화면에서 파일로 내려받아도 신원을 알 수 없다. 인적사항은 신고서 화면의 암호화 파일에만 있다.)
+ *  - 가져오는 기록은 sanitizeRecord 로 틀에 맞는 값만 받는다(손댄 파일을 열어도 화면이 깨지지 않게).
+ *  - 이 모듈은 통신·저장 코드를 쓰지 않는다(tests/web/transfer-report-privacy.test.js 가 검사).
+ *
+ * 개인지방소득세(양도소득분)
+ *  - 세액: 국세 산출세액의 10% 기준(지방소득세율 = 소득세 세율의 10%), 신고기한 = 양도세 신고기한 + 2개월(§103의5·§103의7).
+ *  - 국세청 안내: 세무서에 양도세를 신고하면 지자체가 신고기한 다다음달 10일경 납부서를 보내고,
+ *    그 세액을 납부하면 개인지방소득세를 신고한 것으로 본다. 직접 신고하려면 위택스에서 양도소득분을 신고한다.
+ *  - 위택스 전자신고 파일 규격은 확보하지 못해 파일은 만들지 않고 「위택스 입력표」만 만든다.
+ */
+
+export const RECORD_SCHEMA = 'daehantax.transfer-record';
+export const RECORD_VERSION = 1;
+
+/** 기록 상태 */
+export const RECORD_STATUS = {
+  consult: { label: '상담용', desc: '계산만 해 둔 기록 — 신고 목록에 나오지 않습니다.' },
+  planned: { label: '신고 예정', desc: '이 계산으로 신고하기로 정한 기록 — 신고서 화면 목록 맨 위에 나옵니다.' },
+  filed: { label: '신고 완료', desc: '홈택스 제출을 마친 기록 — 잠겨서 바꿀 수 없습니다.' },
+};
+
+/** 계산기 입력 중 기록에 담는 항목 (모두 금액·날짜·선택값. 인적사항 없음) */
+export const CALC_FIELDS = {
+  assetType: 'string', unregistered: 'number',
+  saleDate: 'date', marketPrice: 'number', acqDate: 'date', basePrice: 'number',
+  acqTax: 'number', acqLegalFee: 'number', acqBrokerFee: 'number',
+  capitalExpense: 'number', saleBrokerFee: 'number', otherExpense: 'number',
+  isWvr: 'string', stayPeriod: 'number', acqAdj: 'string', ownCount: 'number', isAdj: 'number',
+};
+
+/** 계산기 필요경비 칸 → 신고서 부표 3 항목 */
+export const EXPENSE_TO_SCH3 = {
+  acqTax: 'acqTax',               // 112 취득세
+  acqLegalFee: 'acqLegalFee',     // 114 법무사비용
+  acqBrokerFee: 'acqBrokerFee',   // 115 취득 중개수수료
+  capitalExpense: 'capRepair',    // 260 자산가치 증가 수선비 (항목은 신고서에서 다시 고를 수 있음)
+  saleBrokerFee: 'saleBrokerFee', // 290 양도비
+  otherExpense: 'saleBrokerFee',  // 290 양도비 (신고서 작성비용·명도비 등 — 항목을 신고서에서 확인)
+};
+
+const ASSET_TYPES = ['주택', '토지', '비사업토지', '건물'];
+const WVR = ['다주택', '1세대1주택', '기타'];
+const isISO = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const plain = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+const pad = (n) => String(n).padStart(2, '0');
+const stamp = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+/** 기록 번호 — 무작위(겹치지 않게). 인적사항에서 만들지 않는다. */
+export function newRecordId(rand = Math.random) {
+  let s = '';
+  for (let i = 0; i < 10; i += 1) s += 'abcdefghjkmnpqrstuvwxyz23456789'[Math.floor(rand() * 31)];
+  return `r-${s}`;
+}
+
+/** 계산기 입력값에서 기록에 담을 값만 골라낸다 */
+export function pickCalcInput(v = {}) {
+  const out = {};
+  for (const [k, t] of Object.entries(CALC_FIELDS)) {
+    const x = v[k];
+    if (t === 'date') out[k] = isISO(x) ? x : '';
+    else if (t === 'number') out[k] = Math.max(num(x), 0);
+    else out[k] = typeof x === 'string' ? x.slice(0, 20) : '';
+  }
+  if (!ASSET_TYPES.includes(out.assetType)) out.assetType = '주택';
+  if (!WVR.includes(out.isWvr)) out.isWvr = out.assetType === '주택' ? '다주택' : '기타';
+  out.unregistered = out.unregistered === 1 ? 1 : 0;
+  out.isAdj = out.isAdj === 1 ? 1 : 0;
+  return out;
+}
+
+/**
+ * 계산기 결과로 계산 기록을 만든다.
+ * @param {object} v       계산기 입력값 (calculators.js collect())
+ * @param {object} r       계산 엔진 결과 (calcSaleIncomeTaxDetailed) — transferTax, localTax, total
+ * @param {object} [opt]   { memo, now: Date, id }
+ */
+export function createRecord(v, r = {}, opt = {}) {
+  const now = opt.now instanceof Date ? opt.now : new Date();
+  return {
+    schema: RECORD_SCHEMA,
+    v: RECORD_VERSION,
+    id: opt.id || newRecordId(),
+    createdAt: stamp(now),
+    memo: String(opt.memo || '').slice(0, 60),
+    status: 'consult',
+    calc: pickCalcInput(v),
+    result: {
+      transferTax: Math.max(num(r.transferTax), 0),
+      localTax: Math.max(num(r.localTax), 0),
+      total: Math.max(num(r.total ?? (num(r.transferTax) + num(r.localTax))), 0),
+    },
+    filing: null,   // 신고 완료 때 채움: { filedAt, fileName, transferTax, localTax, localDue }
+  };
+}
+
+/** 기록 한 건을 틀에 맞춰 받는다. 틀에 맞지 않으면 null */
+export function sanitizeRecord(o) {
+  if (!plain(o) || o.schema !== RECORD_SCHEMA || o.v !== RECORD_VERSION) return null;
+  if (typeof o.id !== 'string' || !/^r-[a-z0-9]{6,20}$/.test(o.id)) return null;
+  if (!plain(o.calc)) return null;
+  const res = plain(o.result) ? o.result : {};
+  const f = plain(o.filing) ? o.filing : null;
+  return {
+    schema: RECORD_SCHEMA,
+    v: RECORD_VERSION,
+    id: o.id,
+    createdAt: typeof o.createdAt === 'string' ? o.createdAt.slice(0, 16) : '',
+    memo: typeof o.memo === 'string' ? o.memo.slice(0, 60) : '',
+    status: RECORD_STATUS[o.status] ? o.status : 'consult',
+    calc: pickCalcInput(o.calc),
+    result: { transferTax: Math.max(num(res.transferTax), 0), localTax: Math.max(num(res.localTax), 0), total: Math.max(num(res.total), 0) },
+    filing: f ? {
+      filedAt: typeof f.filedAt === 'string' ? f.filedAt.slice(0, 16) : '',
+      fileName: typeof f.fileName === 'string' ? f.fileName.slice(0, 40) : '',
+      transferTax: Math.max(num(f.transferTax), 0),
+      localTax: Math.max(num(f.localTax), 0),
+      localDue: isISO(f.localDue) ? f.localDue : '',
+    } : null,
+  };
+}
+
+/**
+ * 가져온 파일 내용(JSON 문자열)에서 기록을 읽는다. 기록 1건 또는 { records:[...] } 묶음을 받는다.
+ * @returns {{records:Array, skipped:number}}
+ */
+export function parseRecordFile(text) {
+  let o;
+  try { o = JSON.parse(text); } catch { return { records: [], skipped: 1 }; }
+  const list = Array.isArray(o?.records) ? o.records : [o];
+  const records = [];
+  let skipped = 0;
+  for (const x of list.slice(0, 200)) {
+    const r = sanitizeRecord(x);
+    if (r) records.push(r); else skipped += 1;
+  }
+  return { records, skipped };
+}
+
+/** 기록 목록에 더한다. 같은 번호가 이미 있으면 기존 것을 둔다(덮어쓰지 않음). */
+export function addRecords(list, incoming) {
+  const out = [...list];
+  let added = 0;
+  for (const r of incoming) {
+    if (out.some((x) => x.id === r.id)) continue;
+    out.push({ ...r, status: r.status === 'filed' ? 'filed' : 'consult' });   // 가져온 기록은 상담용으로 (신고 예정은 이 화면에서 다시 정함)
+    added += 1;
+  }
+  return { list: out, added };
+}
+
+/**
+ * 상태를 바꾼다. 규칙
+ *  - 신고 완료 기록은 바꾸지 않는다.
+ *  - 「신고 예정」은 한 번에 하나: 새로 신고 예정을 정하면 다른 신고 예정은 상담용으로.
+ *  - 「신고 완료」는 markFiled 로만.
+ * @returns {{list:Array, ok:boolean, reason?:string}}
+ */
+export function setRecordStatus(list, id, status) {
+  const cur = list.find((r) => r.id === id);
+  if (!cur) return { list, ok: false, reason: '기록을 찾지 못했습니다.' };
+  if (cur.status === 'filed') return { list, ok: false, reason: '신고 완료 기록은 바꿀 수 없습니다. 수정신고는 새 계산 기록으로 하세요.' };
+  if (status !== 'consult' && status !== 'planned') return { list, ok: false, reason: '신고 완료는 전자신고 파일을 만든 뒤에 표시합니다.' };
+  const out = list.map((r) => {
+    if (r.id === id) return { ...r, status };
+    if (status === 'planned' && r.status === 'planned') return { ...r, status: 'consult' };
+    return r;
+  });
+  return { list: out, ok: true };
+}
+
+/**
+ * 신고 완료로 표시한다(홈택스 제출을 마쳤을 때). 신고서 계산 결과의 세액·지방소득세 기한을 함께 남긴다.
+ * @param {object} info { filedAt(YYYY-MM-DD HH:MM), fileName, transferTax, localTax, localDue }
+ */
+export function markFiled(list, id, info = {}) {
+  const cur = list.find((r) => r.id === id);
+  if (!cur) return { list, ok: false, reason: '기록을 찾지 못했습니다.' };
+  if (cur.status !== 'planned') return { list, ok: false, reason: '신고 예정 기록만 신고 완료로 바꿀 수 있습니다.' };
+  const filing = {
+    filedAt: String(info.filedAt || '').slice(0, 16),
+    fileName: String(info.fileName || '').slice(0, 40),
+    transferTax: Math.max(num(info.transferTax), 0),
+    localTax: Math.max(num(info.localTax), 0),
+    localDue: isISO(info.localDue) ? info.localDue : '',
+  };
+  return { list: list.map((r) => (r.id === id ? { ...r, status: 'filed', filing } : r)), ok: true };
+}
+
+/** 화면 목록 순서: 신고 예정 → 상담용(최근 것부터) → 신고 완료 */
+export function sortRecords(list) {
+  const rank = { planned: 0, consult: 1, filed: 2 };
+  return [...list].sort((a, b) => (rank[a.status] - rank[b.status]) || String(b.createdAt).localeCompare(String(a.createdAt)));
+}
+
+/** 신고서 화면 목록에 기본으로 보일 기록 (신고 예정만) */
+export const plannedRecords = (list) => list.filter((r) => r.status === 'planned');
+
+/**
+ * 계산 기록을 신고서 입력값(transfer-report.js 의 상태 S)에 채울 값으로 바꾼다.
+ * 인적사항·양수인·주소·거래상대방은 건드리지 않는다(신고서 화면에서 입력).
+ * @returns {{asset:object, amounts:object, house:object}}
+ */
+export function recordToReturnPatch(rec) {
+  const c = rec.calc;
+  const sch3 = [{ key: 'buyPrice', amount: String(c.basePrice || '') }];
+  for (const [k, key] of Object.entries(EXPENSE_TO_SCH3)) {
+    if (c[k] > 0) sch3.push({ key, amount: String(c[k]) });
+  }
+  const isHouse = c.assetType === '주택';
+  return {
+    asset: { kind: c.assetType, saleDate: c.saleDate, acquireDate: c.acqDate, unregistered: c.unregistered === 1 },
+    amounts: { salePrice: String(c.marketPrice || ''), acqType: 'actual', acqValue: '', sch3 },
+    house: isHouse ? {
+      isWvr: c.isWvr,
+      stayYears: c.stayPeriod,
+      ownCount: c.isWvr === '다주택' ? c.ownCount : 1,
+      isAdj: c.isWvr === '다주택' ? String(c.isAdj) : '0',
+      // 1세대1주택이면 고가주택(12억) 판정에 쓰는 전체 양도가액 — 지분 양도가 아니면 양도가액과 같다
+      wholeSalePrice: c.isWvr === '1세대1주택' ? String(c.marketPrice || '') : '',
+    } : null,
+  };
+}
+
+/**
+ * 개인지방소득세(양도소득분) 위택스 입력표 — 신고서 계산 결과(buildTransferReturn)에서 만든다.
+ * @returns {{rows:Array<[string,string]>, tax:number, due:string, routes:Array<string>}}
+ */
+export function localTaxSheet(ret) {
+  const m = ret.form.main;
+  const w = (n) => `${(Number(n) || 0).toLocaleString('ko-KR')}원`;
+  const pct = (x) => `${Math.round(x * 1000) / 10}%`;
+  const rows = [
+    ['과세표준 (양도소득세 과세표준과 같음)', w(m.l8)],
+    ['세율 (양도소득세 세율의 10%)', m.rate ? `${pct(m.rate / 10)}${m.progressiveDeduction ? ` · 누진공제 ${w(Math.floor(m.progressiveDeduction / 10))}` : ''}` : '-'],
+    ['산출세액', w(ret.local.computed)],
+    ['감면세액', w(ret.local.reduction)],
+    ['기신고·결정세액', w(Math.floor((m.l17 || 0) / 10))],
+    ['납부할 세액 (가산세 제외, 10원 미만 버림)', w(ret.local.tax)],
+    ['신고·납부기한', ret.local.due],
+  ];
+  return {
+    rows,
+    tax: ret.local.tax,
+    due: ret.local.due,
+    routes: [
+      '방법 1 — 지자체 납부서로 납부: 세무서에 양도세를 신고하면 지자체가 양도세 신고기한의 다다음 달 10일경 납부서를 보냅니다. 그 세액을 기한 안에 내면 개인지방소득세를 신고한 것으로 봅니다(국세청 안내). 납부서 세액이 위 금액과 같은지 확인하세요.',
+      '방법 2 — 위택스에서 직접 신고: 위택스의 개인지방소득세(양도소득분) 신고 화면에 위 표대로 입력합니다. 감면·가산세가 있거나 납부서를 기다리지 않고 바로 낼 때 씁니다.',
+    ],
+  };
+}

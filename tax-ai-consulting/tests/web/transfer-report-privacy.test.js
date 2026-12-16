@@ -13,6 +13,7 @@ const code = (f) => read(f).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*
 const FILES = [
   'src/web/static/transfer-report.js', 'src/core/transfer-return.js',
   'src/core/efile/transfer-efile.js', 'src/core/efile/cp949.js', 'src/core/efile/transfer-efile-layout.js',
+  'src/core/transfer-record.js',
 ];
 
 describe('양도세 신고서 — 인적사항이 밖으로 나가지 않는 설계', () => {
@@ -69,6 +70,15 @@ describe('저장 파일 불러오기 — 틀에 맞는 값만 받는다', () => 
     expect(s.amounts.sch3).toEqual([{ key: 'acqTax', amount: '5' }]);
     expect(s.efile.taxpayerAddr.lot).toBe('');
     expect(s.evil).toBeUndefined();
+  });
+  it('계산 기록 목록: 틀에 맞는 기록만 남고, 없는 기록을 가리키는 번호는 지운다', () => {
+    const good = { schema: 'daehantax.transfer-record', v: 1, id: 'r-abcdef1234', createdAt: '2026-10-01 10:00', status: 'planned',
+      calc: { assetType: '주택', saleDate: '2026-09-15', marketPrice: 1, evil: 'x' }, result: { transferTax: 1 } };
+    const s = mergeState({ ...base(), records: [], activeRecordId: '' },
+      { records: [good, good, { schema: 'nope' }, 'x'], activeRecordId: 'r-zzzzzz9999' });
+    expect(s.records.length).toBe(1);
+    expect(s.records[0].calc.evil).toBeUndefined();
+    expect(s.activeRecordId).toBe('');
   });
   it('null·엉뚱한 값을 열어도 빈 양식이 된다', () => {
     expect(mergeState(base(), null)).toEqual(base());
