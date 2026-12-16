@@ -318,7 +318,8 @@ export function calcSaleIncomeTax(
   // 미등기 양도: 다른 세율과 경합 없이 70% 단일세율
   if (unregistered) { chosenTax = incomeFinal * UNREGISTERED_RATE; finalRate = UNREGISTERED_RATE; finalDc = 0; }
 
-  const transferTax  = Math.floor(chosenTax);
+  // 0.7·0.6 같은 세율 곱셈은 61,599,999.999… 처럼 부동소수 오차가 나므로 아주 작은 값을 더하고 버린다 (원 미만 버림)
+  const transferTax  = Math.floor(chosenTax + 1e-6);
   const localTax     = Math.floor(transferTax * 0.1);
 
   // 실제 과세에 사용된 과세표준을 명확히 표기한다.
