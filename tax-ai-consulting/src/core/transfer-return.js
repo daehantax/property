@@ -27,6 +27,7 @@ import {
   LANDTRADE_DEADLINE_OLD_ADJ, LANDTRADE_DEADLINE_NEW_ADJ, REFORM2026,
 } from './constants.js';
 import { calcSeniorRelocationReduction, SENIOR_RELOCATION } from './senior-relocation-reduction.js';
+import { calcCtaReduction } from './cta-reductions.js';
 
 // ── 코드표 (별지 제84호서식 작성방법) ─────────────────────────────────────────
 
@@ -605,7 +606,25 @@ export function buildTransferReturn(input) {
       note('warn', 'adjust.senior', `직접 확인: ${senior.unverified.join(', ')}. 요건은 국회 통과 보도 기준이며 공포된 조문으로 다시 확인해야 합니다.`);
     }
   }
-  const reductionInput = String(adj.reductionTax ?? '').trim() === '' && senior && senior.applies ? senior.amount : pos(adj.reductionTax);
+  // 조특법 감면 (8년 자경농지 §69·농지대토 §70·공익사업 수용 §77·장기임대주택 §97) — 요건·감면율·§133 한도·농특세 자동 계산
+  let cta = null;
+  if (adj.cta && adj.cta.kind) {
+    cta = calcCtaReduction({ ...adj.cta, saleDate, assetKind: kind, computedTax, taxBase, basicDeduct: basic, income });
+    if (!cta.applies) {
+      note('warn', 'adjust.cta', `${cta.art} ${cta.label} 요건이 맞지 않아 감면하지 않았습니다: ${cta.fails.join(' / ')}`);
+    } else {
+      note('info', 'adjust.cta', `${cta.art} ${cta.label}: 감면세액 ${cta.amount.toLocaleString('ko-KR')}원 (산출세액 × (감면대상 소득금액 − 기본공제) ÷ 과세표준 × ${Number((cta.rate * 100).toFixed(2))}%, 소득세법 §90①)${cta.notes.length ? ` — ${cta.notes.join(' ')}` : ''} 농어촌특별세: ${cta.rural.reason}.`);
+      note('warn', 'adjust.cta', `직접 확인: ${cta.unverified.join(', ')}. 감면신청서를 따로 내야 합니다.`);
+    }
+  }
+  // 한 자산에 양도세 감면이 둘 이상이면 하나만 받는다 (조특법 §127⑦) — 큰 쪽을 쓴다
+  const seniorOk = !!(senior && senior.applies), ctaOk = !!(cta && cta.applies);
+  const useCta = ctaOk && (!seniorOk || cta.amount >= senior.amount);
+  if (seniorOk && ctaOk) note('warn', 'adjust.cta', `한 자산에 감면을 두 가지 받을 수 없어(조특법 §127⑦) 감면세액이 큰 ${useCta ? cta.label : '고령 1주택자 이주 감면'}을 적용했습니다.`);
+  const autoReduction = String(adj.reductionTax ?? '').trim() === '';
+  const reductionInput = autoReduction
+    ? (useCta ? cta.amount : seniorOk ? senior.amount : 0)
+    : pos(adj.reductionTax);
   const reductionTax = Math.min(reductionInput, computedTax);                 // ⑪
   let remain = computedTax - reductionTax;
   const foreignTaxCredit = Math.min(pos(adj.foreignTaxCredit), remain); remain -= foreignTaxCredit;   // ⑫
@@ -678,9 +697,11 @@ export function buildTransferReturn(input) {
   const refund = payable < 0 ? -payable : 0;                // ㉑
 
   // ── 농어촌특별세 (감면세액의 20% — 농어촌특별세법 §5①1호) ──
-  const ruralBase = Math.min(pos(adj.ruralBase), reductionTax);
+  // 농특세 과세 대상 감면세액: 직접 입력이 없고 조특법 감면을 자동 계산했으면 그 결과(자경·대토는 비과세)를 쓴다
+  const ruralAuto = String(adj.ruralBase ?? '').trim() === '' && autoReduction && useCta;
+  const ruralBase = Math.min(ruralAuto ? cta.rural.base : pos(adj.ruralBase), reductionTax);
   const ruralTax = Math.floor(ruralBase * 0.2);
-  if (reductionTax > 0 && !adj.reductionKind && !(senior && senior.applies)) note('warn', 'reductionKind', '감면세액이 있으면 감면 종류(근거 조문)를 적고 감면신청서를 따로 제출해야 합니다.');
+  if (reductionTax > 0 && !adj.reductionKind && !seniorOk && !ctaOk) note('warn', 'reductionKind', '감면세액이 있으면 감면 종류(근거 조문)를 적고 감면신청서를 따로 제출해야 합니다.');
 
   // ── 개인지방소득세 (참고) — 과세표준 × 지방소득세율 = 국세 산출세액의 10%, 10원 미만 버림 ──
   const localComputed = Math.floor(computedTax / 10);
@@ -780,9 +801,9 @@ export function buildTransferReturn(input) {
       l16: ltd, ltdCode, ltdRate, holdRate, stayRate,
       l17StayYears: ltdCode === '01' ? stayYears : 0,
       l18: income,
-      reductionKind: String(adj.reductionKind || '').trim() || (senior && senior.applies ? SENIOR_RELOCATION.KIND_LABEL : ''),
-      reductionRate: Number(adj.reductionRate) || (senior && senior.applies && String(adj.reductionTax ?? '').trim() === '' ? senior.rate * 100 : 0),
-      l19: reductionTax > 0 ? pos(adj.reductionTaxIncome) : 0, l20: reductionIncome,
+      reductionKind: String(adj.reductionKind || '').trim() || (useCta ? cta.kindLabel : seniorOk ? SENIOR_RELOCATION.KIND_LABEL : ''),
+      reductionRate: Number(adj.reductionRate) || (autoReduction ? (useCta ? Number((cta.rate * 100).toFixed(2)) : seniorOk ? senior.rate * 100 : 0) : 0),
+      l19: reductionTax > 0 ? (pos(adj.reductionTaxIncome) || (useCta ? cta.reducibleIncome : 0)) : 0, l20: reductionIncome,
       stdSale, stdAcq, showStd: acqType === 'converted' || stdSale.total > 0 || stdAcq.total > 0,
       lumpDeduct, expenseBasis,
       redev: redev ? {
@@ -808,6 +829,7 @@ export function buildTransferReturn(input) {
     engine,
     summary: {
       heavy, isWvr, unregistered, kind, holdYears, holdText: hp.text, redevVerdict: redev?.verdict || null,
+      reduction: useCta ? cta : (cta && !cta.applies ? cta : null),
       totalDue: payNow + ruralTax,                // 신고 때 낼 국세(양도세 + 농특세)
       grandTotal: Math.max(payable, 0) + ruralTax + localTax,
     },
