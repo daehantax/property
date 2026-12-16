@@ -142,7 +142,10 @@ for (const spec of PAGES) {
     } else if (spec.report) {
       // 양도세 신고서: 가상 예시 → 신고서 작성 → 전자신고 파일 생성까지, 그리고 개인정보 원칙 점검
       const csp = await page.getAttribute('meta[http-equiv="Content-Security-Policy"]', 'content').catch(() => null);
-      if (!csp || !csp.includes("connect-src 'none'")) note(spec.html, "CSP(connect-src 'none')가 없음");
+      // 통신은 구글 드라이브 저장(사용자가 버튼을 누를 때)에만 허용 — 그 밖의 주소가 connect-src에 있으면 실패
+      const connect = ((csp || '').match(/connect-src ([^;]*)/) || [, ''])[1].trim().split(/\s+/);
+      const allowed = ['https://www.googleapis.com', 'https://accounts.google.com/gsi/'];
+      if (!csp || !connect[0] || connect.some((u) => !allowed.includes(u))) note(spec.html, `CSP connect-src가 구글 드라이브 외 주소를 허용함 (${connect.join(' ')})`);
       const reqs = [];
       page.on('request', (r) => { if (!r.url().startsWith(base) && !/^(blob|data):/.test(r.url())) reqs.push(r.url()); });
       await page.click('#demoBtn');
@@ -151,8 +154,9 @@ for (const spec of PAGES) {
       const head = await page.textContent('#trResult .result-headline').catch(() => '');
       if (!/납부할 세액/.test(head || '')) note(spec.html, '신고서 결과가 표시되지 않음');
       if (await page.locator('#trResult .chk-list li.error').count()) note(spec.html, '가상 예시에서 점검 오류가 나옴');
-      const masked = await page.textContent('[data-pane="main"]');
-      if (!/\d{6}-\d\*{6}/.test(masked)) note(spec.html, '신고서 화면에서 주민등록번호가 가려지지 않음');
+      // 주민등록번호는 석제 님 요청(2026-12)으로 신고서 화면에 전체 표시한다
+      const mainPane = await page.textContent('[data-pane="main"]');
+      if (!/\d{6}-\d{7}/.test(mainPane)) note(spec.html, '신고서 화면에 주민등록번호가 표시되지 않음');
       await page.click('#trTabs [data-tab="efile"]');
       await page.click('#efileBtn');
       await page.waitForTimeout(300);
