@@ -25,7 +25,7 @@ describe('세법 동향 일지', () => {
 
 describe('엔진 검증표 ↔ 엔진 값', () => {
   it('상태 값', () => {
-    for (const a of ENGINE_AUDIT) expect(['현행일치', '정부안', '미반영']).toContain(a.status);
+    for (const a of ENGINE_AUDIT) expect(['현행일치', '국회통과', '정부안', '미반영']).toContain(a.status);
   });
   it('비사업용 토지 +10%p / 정부안 +20%p', () => {
     expect(row('비사업용 토지 추가과세').engine).toContain('10%p');

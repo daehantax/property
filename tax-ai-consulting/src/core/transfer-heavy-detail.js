@@ -36,6 +36,8 @@
  *   }
  */
 
+import { REFORM2026 } from './constants.js';
+
 export const SURCHARGE_2 = 0.20;
 export const SURCHARGE_3 = 0.30;
 export const LOCAL_LOW_PRICE = 300_000_000;      // 제1호: 지방 기준시가 3억원
@@ -739,20 +741,22 @@ export function judgeTransferHeavyDetail(input) {
 
   const exemptItems = items.filter((i) => i.status === 'pass');
   const isHeavy = exemptItems.length === 0;
-  const surcharge = isHeavy ? (three ? SURCHARGE_3 : SURCHARGE_2) : 0;
+  // 2026.12.2 국회 통과 개정: 2027·2028년 양도분은 가산세율 한시 완화(+5/+10%p, +10/+15%p)
+  const reform = isDate(saleDate) ? REFORM2026.HEAVY_SURCHARGE[Number(saleDate.slice(0, 4))] : null;
+  const surcharge = isHeavy ? (reform ? (three ? reform.threePlus : reform.two) : (three ? SURCHARGE_3 : SURCHARGE_2)) : 0;
   steps.push({ no: 3, title: `양도주택이 중과 제외 주택인가 (${prefix} 각 호)`, pass: !isHeavy,
     text: isHeavy ? '어느 호에도 해당하지 않음' : `해당: ${exemptItems.map((i) => `${prefix}${i.no}`).join(', ')}` });
   steps.push({ no: 4, title: '결론', pass: !isHeavy,
-    text: isHeavy ? `기본세율 +${surcharge * 100}%p 중과 · 장기보유특별공제 배제` : '중과 제외 → 기본세율 · 장기보유특별공제 적용 가능' });
+    text: isHeavy ? `기본세율 +${Math.round(surcharge * 100)}%p 중과 · 장기보유특별공제 배제` : '중과 제외 → 기본세율 · 장기보유특별공제 적용 가능' });
 
   if (isHeavy && sp && !sp.ok && !(three && sp.only2)) warnings.push(`${T.label}: 선택한 제외 사유(${sp.title})의 요건 중 미충족(✕) 또는 미입력(?) 항목이 있어 인정되지 않았습니다. 아래 호별 표를 확인하고 날짜·금액을 입력하세요.`);
   if (isDate(saleDate) && saleDate < '2022-05-10') warnings.push('양도일이 2022.5.9 이전입니다. 이 판정기는 현행 조문 기준이므로 당시 시행 조문(중과 +10/+20%p 또는 +20/+30%p)을 따로 확인하세요.');
-  if (isDate(saleDate) && saleDate >= '2027-01-01') warnings.push('2026 세제개편 정부안에 다주택 중과율 한시 완화(2027년 +5/+10%p 등)가 들어 있습니다. 국회 통과 여부에 따라 가산세율이 달라질 수 있습니다(「세법 동향」 참고).');
+  if (reform) warnings.push(`${saleDate.slice(0, 4)}년 양도분은 2026.12.2 국회 통과 개정에 따라 다주택 중과 가산세율을 한시 완화(2027년 +5/+10%p, 2028년 +10/+15%p)해 적용했습니다. 공포된 조문으로 확인하세요(「세법 동향」 참고).`);
   // ⑦항 후단: 보유 2년 미만이면 「기본세율+가산」 세액과 「단기세율(1년 미만 70%, 2년 미만 60%)」 세액 중 큰 것
   let shortTerm = null;
   if (isHeavy && isDate(target.acqDate) && isDate(saleDate) && !heldYears(target.acqDate, saleDate, 2)) {
     const rate = heldYears(target.acqDate, saleDate, 1) ? 0.60 : 0.70;
-    shortTerm = { rate, text: `보유기간 2년 미만 → ① 기본세율+${surcharge * 100}%p로 계산한 산출세액과 ② 단기세율 ${rate * 100}%(법 §104①${rate === 0.7 ? '3' : '2'}호)로 계산한 산출세액 중 큰 금액 (법 §104⑦ 후단)` };
+    shortTerm = { rate, text: `보유기간 2년 미만 → ① 기본세율+${Math.round(surcharge * 100)}%p로 계산한 산출세액과 ② 단기세율 ${rate * 100}%(법 §104①${rate === 0.7 ? '3' : '2'}호)로 계산한 산출세액 중 큰 금액 (법 §104⑦ 후단)` };
     warnings.push(shortTerm.text);
   }
   warnings.push('같은 날 2개 이상의 주택을 양도하면 거주자가 선택한 순서대로 양도한 것으로 봅니다 (⑥항 → §154⑨ 준용).');
@@ -763,7 +767,7 @@ export function judgeTransferHeavyDetail(input) {
     isHeavy, surcharge, ltdExcluded: isHeavy,
     heavyType: isHeavy ? (three ? '3주택 이상 중과' : '2주택 중과') : null,
     summary: isHeavy
-      ? `1세대 ${houseCount}주택 · ${three ? '3주택 이상' : '2주택'} 중과 (기본세율 +${surcharge * 100}%p)`
+      ? `1세대 ${houseCount}주택 · ${three ? '3주택 이상' : '2주택'} 중과 (기본세율 +${Math.round(surcharge * 100)}%p)`
       : `1세대 ${houseCount}주택이지만 중과 제외 (${exemptItems.map((i) => `${prefix}${i.no}`).join(', ')})`,
   };
 }

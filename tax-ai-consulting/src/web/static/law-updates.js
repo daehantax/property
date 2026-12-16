@@ -85,6 +85,7 @@ function render() {
 /* 계산 엔진 세법 검증표 (데이터: ENGINE_AUDIT) */
 const AUDIT_ST = {
   '현행일치': { color: '#145a32', bg: '#e9f7ef', label: '현행법 일치' },
+  '국회통과': { color: '#1a5276', bg: '#eaf2f8', label: '국회 통과 (공포 전)' },
   '정부안': { color: '#b9770e', bg: '#fef9e7', label: '정부안 (미확정)' },
   '미반영': { color: '#566573', bg: '#f2f4f4', label: '미반영' },
 };
