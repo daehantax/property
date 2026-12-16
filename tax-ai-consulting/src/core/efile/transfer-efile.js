@@ -4,8 +4,9 @@
  * 홈택스 「세금신고 → 양도소득세 → 파일 변환신고(회계프로그램)」에 올리는 고정길이 파일을 만든다.
  * 파일을 올린 뒤 홈택스가 「형식검증 → 내용검증」을 하고, 「제출」은 사람이 직접 누른다.
  *
- * 만드는 범위: 국내 토지·건물 1건의 예정신고·확정신고 정기분, 내국인 거주자, 감면 없음.
- *   (수정신고·기한 후 신고·감면·외국인·비거주자는 파일로 만들지 않고 홈택스 화면 입력으로 안내한다)
+ * 만드는 범위: 국내 토지·건물 1건의 예정신고·확정신고 정기분, 내국인 거주자.
+ *   감면은 조특법 §69 자경농지(001·035)·§70 농지대토(046) 세액감면과 감면종류 코드를 직접 지정한 경우만 (reduction-codes.js).
+ *   (수정신고·기한 후 신고·외국인·비거주자, 감면신청서 레코드가 필요한 §77·§97 감면은 홈택스 화면 입력으로 안내한다)
  *
  * 레코드: 01 HEADER(350) · 02 기본사항(400) · 03 세율별내역(450) · 04 양수인(150)
  *         · 05 양도소득금액계산명세(700) · 07 취득가액 및 필요경비 상세(200)
@@ -19,6 +20,7 @@
 
 import { EFILE_LAYOUT, EFILE_SPEC } from './transfer-efile-layout.js';
 import { encodeCp949, decodeCp949, normalizeForEfile } from './cp949.js';
+import { pickReductionCode } from './reduction-codes.js';
 
 const digits = (s) => String(s ?? '').replace(/\D/g, '');
 const ymd = (isoDate) => String(isoDate || '').replace(/-/g, '');
@@ -131,7 +133,9 @@ export function buildTransferEfile({ ret, input, efile }) {
     errors.push('수정신고·기한 후 신고는 변환파일로 만들지 않습니다. 「홈택스 입력 순서표」대로 홈택스 화면에 직접 입력하세요.');
   }
   if (tp.foreigner || tp.nonResident) errors.push('외국인·비거주자 신고는 변환파일로 만들지 않습니다(국가코드·거주지국 처리 미확인). 홈택스 화면에 직접 입력하세요.');
-  if (m.l11 > 0 || m.l6 > 0) errors.push('감면이 있는 신고는 변환파일로 만들지 않습니다(감면종류 코드·감면신청서 처리 미확인). 홈택스 화면에 직접 입력하세요.');
+  const red = pickReductionCode({ ret, input, code: ef.reductionCode, farmPostMgmt: ef.farmPostMgmt });
+  errors.push(...red.errors);
+  warnings.push(...red.warnings);
   if (m.l12 > 0 || m.l13 > 0 || m.l14 > 0) errors.push('외국납부·원천징수·연금계좌 세액공제가 있는 신고는 홈택스 화면에 직접 입력하세요.');
   if (m.l16.total > 0) warnings.push('가산세가 있는 신고입니다. 홈택스 내용검증에서 가산세 금액이 맞는지 다시 확인하세요.');
 
@@ -314,7 +318,10 @@ export function buildTransferEfile({ ret, input, efile }) {
     양도차익_과세대상양도차익: s1.l15,
     장기보유특별공제: s1.l16,
     양도소득금액: s1.l18,
-    감면종류: 'ZZZ',
+    '감면소득금액-세액감면대상': red.taxIncome,
+    감면종류: red.code || 'ZZZ',
+    감면율: red.rate,
+    '감면소득금액-소득금액감면대상': red.incomeReduction,
     [`양도시기준시가_건물_${stdCol}`]: std ? s1.stdSale.bldg : 0,
     양도시기준시가_토지: std ? s1.stdSale.land : 0,
     양도시기준시가_합계: std ? s1.stdSale.total : 0,

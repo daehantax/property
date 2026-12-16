@@ -3,6 +3,7 @@ import { buildTransferReturn } from '../../src/core/transfer-return.js';
 import { buildTransferEfile, verifyTransferEfile, describeTransferEfile, packRecord } from '../../src/core/efile/transfer-efile.js';
 import { EFILE_LAYOUT, EFILE_SPEC } from '../../src/core/efile/transfer-efile-layout.js';
 import { encodeCp949, decodeCp949, cp949Length } from '../../src/core/efile/cp949.js';
+import { REDUCTION_CODES, pickReductionCode } from '../../src/core/efile/reduction-codes.js';
 import { bookCase } from './transfer-return.fixtures.js';
 
 // 모두 가상 값 (실존 인물·주소·ID 아님)
@@ -87,7 +88,7 @@ describe('buildTransferEfile — 홈택스 변환신고 파일', () => {
     expect(text).not.toContain(input.buyers[0].rrn);
   });
 
-  it('지원하지 않는 신고는 파일을 만들지 않는다 (기한후·외국인·감면)', () => {
+  it('지원하지 않는 신고는 파일을 만들지 않는다 (기한후·외국인·코드 모르는 감면)', () => {
     expect(make({ filing: { type: 'late', filingDate: '2027-01-29', payDate: '2027-01-29' } }).file.ok).toBe(false);
     expect(make({ taxpayer: { foreigner: true } }).file.ok).toBe(false);
     expect(make({ adjust: { reductionTax: 1_000_000 } }).file.ok).toBe(false);
@@ -116,5 +117,78 @@ describe('buildTransferEfile — 홈택스 변환신고 파일', () => {
     const r3 = packRecord('03', { 양도소득금액: 123 }, []);
     expect(decodeCp949(r3.slice(before, before + 13))).toBe('0000000000123');
     expect(decodeCp949(r3.slice(before + 13, before + 26))).toBe('0000000000000');
+  });
+});
+
+// ── 감면종류 코드 (파일설명서 V5.17 감면코드 목록) ──
+const LAND = { kind: '토지', bldgArea: 0, landArea: 1000, address: '경기도 가상군 가상면 1' };
+const FARM8 = { kind: 'farm8', farmYears: 10, resident: true, directFarm: true, zonedOver3y: false };
+const SWAP = { kind: 'swap', prevFarmYears: 5, timingOk: true, areaValueOk: true, newFarmStarted: true, totalFarmYears: 9 };
+const PUBLIC = { kind: 'public', acquired2y: true };
+const field05 = (file, name) => {
+  const rec = describeTransferEfile(file.bytes).find((r) => r.code === '05');
+  return rec.cells.find((f) => f.name === name)?.value ?? '0';
+};
+
+describe('감면종류 코드 — 05 양도소득금액계산명세', () => {
+  it('코드표: V5.17 목록의 주요 코드가 들어 있다', () => {
+    expect(REDUCTION_CODES['001'][1]).toContain('§69');
+    expect(REDUCTION_CODES['046'][1]).toContain('§70');
+    expect(REDUCTION_CODES['013'][1]).toContain('§97');
+    expect(REDUCTION_CODES['106'][1]).toContain('§97의9');
+    expect(Object.keys(REDUCTION_CODES).every((k) => /^\d{3}$/.test(k))).toBe(true);
+  });
+
+  it('감면이 없으면 ZZZ · 감면율 0', () => {
+    const { file } = make();
+    expect(field05(file, '감면종류')).toBe('ZZZ');
+    expect(field05(file, '감면율')).toBe('0');
+  });
+
+  it('자경농지(§69) → 001, 감면율 100%(10000), 감면소득금액이 들어가고 검증 통과', () => {
+    const { ret, file } = make({ asset: LAND, adjust: { cta: FARM8 } });
+    expect(ret.form.main.l11).toBeGreaterThan(0);
+    expect(file.ok).toBe(true);
+    expect(verifyTransferEfile(file.bytes).ok).toBe(true);
+    expect(field05(file, '감면종류')).toBe('001');
+    expect(field05(file, '감면율')).toBe('10000');
+    expect(Number(field05(file, '감면소득금액-세액감면대상'))).toBe(ret.form.sch1.l19);
+    expect(file.warnings.join()).toContain('자경농지 감면신청서');
+  });
+
+  it('자경농지 사후관리대상이면 035', () => {
+    const { file } = make({ asset: LAND, adjust: { cta: FARM8 } }, { farmPostMgmt: true });
+    expect(field05(file, '감면종류')).toBe('035');
+  });
+
+  it('농지대토(§70) → 046', () => {
+    const { file } = make({ asset: LAND, adjust: { cta: SWAP } });
+    expect(file.ok).toBe(true);
+    expect(field05(file, '감면종류')).toBe('046');
+  });
+
+  it('공익사업(§77)·장기임대(§97)는 감면신청서 레코드(18·19)가 없어 파일을 만들지 않는다', () => {
+    const { file } = make({ asset: LAND, adjust: { cta: { ...PUBLIC, compCash: 800_000_000 } } });
+    expect(file.ok).toBe(false);
+    expect(file.errors.join()).toContain('자료구분 18');
+  });
+
+  it('공익사업 코드: 현금 026 · 만기특약 채권 060 · 직접 경작 토지 098/099 · 혼합은 오류', () => {
+    const pick = (cta) => {
+      const input = bookCase({ asset: LAND, adjust: { cta: { ...PUBLIC, ...cta } } });
+      return pickReductionCode({ ret: buildTransferReturn(input), input });
+    };
+    expect(pick({ compCash: 800_000_000 }).code).toBe('026');
+    expect(pick({ compBond3: 800_000_000 }).code).toBe('060');
+    expect(pick({ compCash: 800_000_000, selfFarmed: true }).code).toBe('098');
+    expect(pick({ compBond5: 800_000_000, selfFarmed: true }).code).toBe('099');
+    expect(pick({ compCash: 400_000_000, compBond3: 400_000_000 }).errors.join()).toContain('섞여');
+  });
+
+  it('감면세액을 직접 넣으면 코드를 직접 골라야 한다 · 목록에 없는 코드는 오류', () => {
+    expect(make({ adjust: { reductionTax: 1_000_000, reductionRate: 50 } }).file.errors.join()).toContain('감면종류 코드');
+    const ok = make({ adjust: { reductionTax: 1_000_000, reductionRate: 50 } }, { reductionCode: '013' }).file;
+    expect(field05(ok, '감면종류')).toBe('013');
+    expect(make({ adjust: { reductionTax: 1_000_000 } }, { reductionCode: '999' }).file.errors.join()).toContain('999');
   });
 });
