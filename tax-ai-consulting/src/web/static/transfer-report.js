@@ -55,7 +55,10 @@ const blank = () => ({
       houseStatus: 'two', livePrevYears: 0, otherHouseAcquireDate: '', adjAtAcquire: false, completionDate: '' } },
   house: { isWvr: '기타', stayYears: 0, ownCount: 1, isAdj: '0', wholeSalePrice: '', withRight: false, landtradeApply: false, isNewAdj: false },
   adjust: { prevIncome: '', prevTax: '', reductionTax: '', reductionKind: '', ruralBase: '', convertedPenaltyBase: '',
-    penFile: '', penPay: '', installment: '' },
+    penFile: '', penPay: '', installment: '',
+    // 고령 1주택자 등 비수도권 이주 감면 (2026.12 신설 — 요건은 보도 기준, 조문 확인 전)
+    senior: { apply: false, age: '', oneHouse: false, metro: false, stay2Now: false, stay5Total: false,
+      thirdParty: false, relocate: false, buyNonMetro: false } },
   efile: { userId: '', variant: 'office', stdKind: '',
     taxpayerAddr: { bjdCode: '', lot: '', mountain: false, aptName: '', aptDong: '', aptHo: '' },
     assetAddr: { bjdCode: '', lot: '', mountain: false, aptName: '', aptDong: '', aptHo: '' },
@@ -93,6 +96,8 @@ const isInway = () => S.asset.kind === '입주권';
 const isOrigMember = () => isInway() && S.amounts.redev?.memberType !== 'successor';
 const byAgent = () => S.filing.byAgent === '1';
 const lateOrAmended = () => S.filing.type === 'late' || S.filing.type === 'amended';
+const seniorShown = () => S.asset.kind === '주택' && String(S.asset.saleDate || '') >= '2027-01-01';
+const seniorOn = () => seniorShown() && !!S.adjust.senior?.apply;
 const notActual = () => S.amounts.acqType !== 'actual';
 
 const SECTIONS = [
@@ -172,7 +177,16 @@ const SECTIONS = [
   { title: '⑦ 감면 · 기신고 · 가산세 · 분납', note: '해당 없으면 비워 둡니다.', fields: [
     { p: 'adjust.prevIncome', label: '같은 해 이미 신고한 양도소득금액 (⑤)', type: 'money' },
     { p: 'adjust.prevTax', label: '기신고·결정·경정세액 (⑰)', type: 'money' },
-    { p: 'adjust.reductionTax', label: '감면세액 (⑪)', type: 'money' },
+    { p: 'adjust.senior.apply', label: '고령 1주택자 등 비수도권 이주 감면 (2027·2028년 양도분, 2026.12 신설) — 체크하면 아래 요건으로 감면세액을 계산합니다. 요건은 국회 통과 보도 기준이라 조문으로 직접 확인하세요.', type: 'check', wide: true, show: seniorShown },
+    { p: 'adjust.senior.age', label: '양도일 현재 만 나이 (60세 이상 50%·30%, 미만 25%·15%)', type: 'int', show: seniorOn },
+    { p: 'adjust.senior.oneHouse', label: '1세대1주택', type: 'check', show: seniorOn },
+    { p: 'adjust.senior.metro', label: '양도주택이 수도권 소재', type: 'check', show: seniorOn },
+    { p: 'adjust.senior.stay2Now', label: '양도일 현재 2년 이상 계속 거주', type: 'check', show: seniorOn },
+    { p: 'adjust.senior.stay5Total', label: '보유기간 중 통산 5년 이상 거주', type: 'check', show: seniorOn },
+    { p: 'adjust.senior.thirdParty', label: '특수관계인이 아닌 사람에게 양도', type: 'check', show: seniorOn },
+    { p: 'adjust.senior.relocate', label: '양도 후 6개월 안에 본인·배우자 비수도권 이주(주민등록·실거주)', type: 'check', wide: true, show: seniorOn },
+    { p: 'adjust.senior.buyNonMetro', label: '(60세 미만) 비수도권으로 이주하며 주택 취득 — 세부 요건 직접 확인', type: 'check', wide: true, show: () => seniorOn() && String(S.adjust.senior.age).trim() !== '' && Number(S.adjust.senior.age) < 60 },
+    { p: 'adjust.reductionTax', label: '감면세액 (⑪) — 이주 감면을 체크했으면 비워 두면 자동 계산', type: 'money' },
     { p: 'adjust.reductionKind', label: '감면 종류 (근거 조문)', type: 'text', show: () => Number(String(S.adjust.reductionTax).replace(/\D/g, '')) > 0 },
     { p: 'adjust.ruralBase', label: '농어촌특별세 과세 대상 감면세액 (20%)', type: 'money', show: () => Number(String(S.adjust.reductionTax).replace(/\D/g, '')) > 0 },
     { p: 'adjust.penFile', label: '무(과소)신고가산세 직접 입력 (비우면 자동)', type: 'money', show: lateOrAmended },
@@ -329,7 +343,7 @@ function renderForm() {
 /** 화면 구성이 달라지는 칸 (값이 바뀌면 입력 화면을 다시 그린다) */
 const RERENDER = new Set(['filing.type', 'filing.byAgent', 'asset.kind', 'amounts.acqType',
   'amounts.redev.memberType', 'amounts.redev.settle', 'amounts.redev.houseStatus', 'house.isWvr', 'house.isAdj', 'house.ownCount',
-  'house.landtradeApply', 'adjust.reductionTax', 'efile.acqReg.purpose']);
+  'house.landtradeApply', 'adjust.reductionTax', 'adjust.senior.apply', 'adjust.senior.age', 'asset.saleDate', 'efile.acqReg.purpose']);
 
 function onInput(e) {
   const el = e.target;
@@ -396,6 +410,8 @@ function collect() {
     taxpayer: S.taxpayer, agent: S.agent, buyers: S.buyers, asset: S.asset, amounts: S.amounts,
     house: { ...S.house, isAdj: Number(S.house.isAdj) },
     adjust: { ...a, penaltyManual: lateOrAmended() ? manual : {}, convertedPenaltyBase: convOk ? a.convertedPenaltyBase : '',
+      // 이주 감면: 화면에 보일 때만 넣고, 한도 안분 비율은 양도 지분으로 계산
+      senior: seniorOn() ? { ...a.senior, share: (Number(S.asset.shareNum) || 1) / (Number(S.asset.shareDen) || 1) } : { apply: false },
       installment: String(a.installment).trim().toLowerCase() === 'max' || a.installment === '한도' ? 'max' : a.installment },
     efile: { ...S.efile, writtenDate: S.filing.filingDate },
   });

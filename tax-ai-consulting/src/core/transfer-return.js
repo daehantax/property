@@ -24,8 +24,9 @@ import { baseBracket, deductRates, heavySurcharge, holdingPeriod, calcSaleIncome
 import { calcRedevTransferTax } from './redev-transfer-tax.js';
 import {
   SINGLE_HH_NONTAX_THRESHOLD, HEAVY_RESUME_DATE, NONBIZ_LAND_SURCHARGE, UNREGISTERED_RATE,
-  LANDTRADE_DEADLINE_OLD_ADJ, LANDTRADE_DEADLINE_NEW_ADJ,
+  LANDTRADE_DEADLINE_OLD_ADJ, LANDTRADE_DEADLINE_NEW_ADJ, REFORM2026,
 } from './constants.js';
+import { calcSeniorRelocationReduction, SENIOR_RELOCATION } from './senior-relocation-reduction.js';
 
 // ── 코드표 (별지 제84호서식 작성방법) ─────────────────────────────────────────
 
@@ -389,11 +390,13 @@ export function buildTransferReturn(input) {
     note('error', 'saleDate', '2022년 이전 양도분은 세율표(과세표준 구간)가 달라 이 도구로 작성할 수 없습니다.');
   }
   if (checks.some((c) => c.level === 'error')) return { ok: false, checks };
-  if (asset.saleDate >= '2027-01-01') {
-    note('warn', 'saleDate', '2027년 이후 양도분은 2026년 세제개편(다주택 중과 한시 완화 등) 확정 내용에 따라 세액이 달라질 수 있습니다. 여기서는 현행법으로 계산했습니다.');
+  const saleDate = asset.saleDate;
+  // 2026.12.2 국회 본회의 통과 개정: 2027·2028년 양도분 다주택 중과 가산세율 한시 완화(+5/+10%p, +10/+15%p)
+  const heavyReformYear = REFORM2026.HEAVY_SURCHARGE[Number(String(saleDate).slice(0, 4))] ? Number(saleDate.slice(0, 4)) : 0;
+  if (saleDate >= '2027-01-01') {
+    note('warn', 'saleDate', '2027년 이후 양도분: 다주택 중과 가산세율은 2026.12.2 국회 통과 개정(2027년 +5/+10%p, 2028년 +10/+15%p)으로 계산했습니다. 장기보유특별공제 개편(2028년~) 등 다른 개정 내용은 반영하지 않았으니, 공포된 조문과 시행령을 확인하세요.');
   }
 
-  const saleDate = asset.saleDate;
   const holdYears = hp.years;
   const deadlines = filingDeadlines({ saleDate, filingType: type, burdenGift: !!filing.burdenGift, baseReturn: filing.baseReturn });
 
@@ -569,8 +572,10 @@ export function buildTransferReturn(input) {
         : (holdYears < 1 ? 0.5 : holdYears < 2 ? 0.4 : 0);
     if (flat) candidates.push({ label: kind === '분양권' ? `분양권 ${Math.round(flat * 100)}%` : `단기 보유 ${Math.round(flat * 100)}%`, rate: flat, dc: 0, tax: pctOf(taxBase, pctInt(flat)), flat: true });
     if (heavy) {
-      const r = bracket.baseR + heavySurcharge(Number(house.ownCount), 0);
-      candidates.push({ label: `다주택 중과 ${Math.round(r * 100)}% (기본세율 +${Math.round(heavySurcharge(Number(house.ownCount), 0) * 100)}%p)`, rate: r, dc: bracket.baseDc, tax: Math.max(pctOf(taxBase, pctInt(r)) - bracket.baseDc, 0), flat: false });
+      const add = heavySurcharge(Number(house.ownCount), heavyReformYear);
+      const r = bracket.baseR + add;
+      candidates.push({ label: `다주택 중과 ${Math.round(r * 100)}% (기본세율 +${Math.round(add * 100)}%p${heavyReformYear ? `, ${heavyReformYear}년 양도분 한시 완화` : ''})`, rate: r, dc: bracket.baseDc, tax: Math.max(pctOf(taxBase, pctInt(r)) - bracket.baseDc, 0), flat: false });
+      if (heavyReformYear) note('warn', 'rateCode', `${heavyReformYear}년 양도분 중과 가산세율이 +${Math.round(add * 100)}%p로 바뀌었는데, 세율구분 코드(${rateCode})는 기존 +20/+30%p 코드입니다. 홈택스에 개정 세율용 새 코드가 생겼는지 신고 전에 확인하세요.`);
     }
     if (kind === '비사업토지') {
       const r = bracket.baseR + NONBIZ_LAND_SURCHARGE;
@@ -588,7 +593,20 @@ export function buildTransferReturn(input) {
   }
 
   // ── 세액공제·감면 ──
-  const reductionTax = Math.min(pos(adj.reductionTax), computedTax);                 // ⑪
+  // 고령 1주택자 등 비수도권 이주 감면(2026.12 신설) — 체크하면 요건을 보고 감면세액을 계산한다.
+  // 감면세액을 직접 입력했으면 그 금액을 우선한다.
+  let senior = null;
+  if (adj.senior && adj.senior.apply) {
+    senior = calcSeniorRelocationReduction({ ...adj.senior, saleDate, computedTax });
+    if (!senior.applies) {
+      note('warn', 'adjust.senior', `고령 1주택자 이주 감면 요건이 맞지 않아 감면하지 않았습니다: ${senior.fails.join(' / ')}`);
+    } else {
+      note('info', 'adjust.senior', `고령 1주택자 이주 감면: ${senior.notes.join(' ')}`);
+      note('warn', 'adjust.senior', `직접 확인: ${senior.unverified.join(', ')}. 요건은 국회 통과 보도 기준이며 공포된 조문으로 다시 확인해야 합니다.`);
+    }
+  }
+  const reductionInput = String(adj.reductionTax ?? '').trim() === '' && senior && senior.applies ? senior.amount : pos(adj.reductionTax);
+  const reductionTax = Math.min(reductionInput, computedTax);                 // ⑪
   let remain = computedTax - reductionTax;
   const foreignTaxCredit = Math.min(pos(adj.foreignTaxCredit), remain); remain -= foreignTaxCredit;   // ⑫
   const withholdingCredit = Math.min(pos(adj.withholdingCredit), remain); remain -= withholdingCredit; // ⑬
@@ -662,7 +680,7 @@ export function buildTransferReturn(input) {
   // ── 농어촌특별세 (감면세액의 20% — 농어촌특별세법 §5①1호) ──
   const ruralBase = Math.min(pos(adj.ruralBase), reductionTax);
   const ruralTax = Math.floor(ruralBase * 0.2);
-  if (reductionTax > 0 && !adj.reductionKind) note('warn', 'reductionKind', '감면세액이 있으면 감면 종류(근거 조문)를 적고 감면신청서를 따로 제출해야 합니다.');
+  if (reductionTax > 0 && !adj.reductionKind && !(senior && senior.applies)) note('warn', 'reductionKind', '감면세액이 있으면 감면 종류(근거 조문)를 적고 감면신청서를 따로 제출해야 합니다.');
 
   // ── 개인지방소득세 (참고) — 과세표준 × 지방소득세율 = 국세 산출세액의 10%, 10원 미만 버림 ──
   const localComputed = Math.floor(computedTax / 10);
@@ -725,7 +743,7 @@ export function buildTransferReturn(input) {
   } else if (!redev && kind !== '입주권' && prevIncome === 0 && reductionIncome === 0 && salePrice > 0) {
     const e = calcSaleIncomeTax(
       salePrice, acquirePrice + otherExpense, holdYears, stayYears, isWvr, kind,
-      heavy ? Number(house.ownCount) : 0, heavy ? 1 : 0, 0, saleDate, 0, 0,
+      heavy ? Number(house.ownCount) : 0, heavy ? 1 : 0, 0, saleDate, 0, heavy ? heavyReformYear : 0,
       isWvr === '1세대1주택' ? wholeSalePrice : 0, { unregistered },
     );
     engine = { transferTax: e.transferTax, diff: e.transferTax - computedTax };
@@ -762,7 +780,8 @@ export function buildTransferReturn(input) {
       l16: ltd, ltdCode, ltdRate, holdRate, stayRate,
       l17StayYears: ltdCode === '01' ? stayYears : 0,
       l18: income,
-      reductionKind: String(adj.reductionKind || '').trim(), reductionRate: Number(adj.reductionRate) || 0,
+      reductionKind: String(adj.reductionKind || '').trim() || (senior && senior.applies ? SENIOR_RELOCATION.KIND_LABEL : ''),
+      reductionRate: Number(adj.reductionRate) || (senior && senior.applies && String(adj.reductionTax ?? '').trim() === '' ? senior.rate * 100 : 0),
       l19: reductionTax > 0 ? pos(adj.reductionTaxIncome) : 0, l20: reductionIncome,
       stdSale, stdAcq, showStd: acqType === 'converted' || stdSale.total > 0 || stdAcq.total > 0,
       lumpDeduct, expenseBasis,

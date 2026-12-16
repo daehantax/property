@@ -56,6 +56,44 @@ export const OFFICIAL_SOURCES = [
 
 export const LAW_UPDATES = [
   {
+    date: '2026-12-16',
+    category: '엔진점검',
+    title: '양도세 신고서·중과 판정기에 2027·2028년 중과 완화 세율 적용, 고령 1주택자 이주 감면 입력 추가',
+    summary: '2026.12.2 국회 통과 개정에 맞춰 신고서 작성 화면(전산매체 파일 포함)과 다주택 중과 판정기가 2027년 양도분은 기본세율 +5/+10%p, 2028년 양도분은 +10/+15%p로 계산한다(종전에는 +20/+30%p). 신고서 ⑦ 감면 칸에 「고령 1주택자 등 비수도권 이주 감면」 체크를 넣어, 요건을 모두 체크하면 산출세액에 감면율을 곱하고 한도(지분이면 안분)까지 감면세액을 채운다. 확인 못 한 요건은 화면에 「직접 확인」으로 표시한다.',
+    affects: ['양도세', '판정기'],
+    engineStatus: '반영완료',
+    engineNote: 'transfer-return.js heavyReformYear, transfer-heavy-detail.js surcharge, senior-relocation-reduction.js. 개정 세율의 홈택스 세율구분 코드, 장기거주소득공제(2028~)의 신고서 반영, 감면의 농특세·감면종류 코드는 미반영 — 공포 후 조문·홈택스 서식으로 확인',
+    sources: [
+      { label: '세정일보 — 재경위 통과 조특법 개정안(고령자 이주 감면 60세로 확대 등)', url: 'https://www.sejungilbo.com/news/articleView.html?idxno=61372' },
+      { label: '브라보마이라이프 — 고령 1주택자 비수도권 이주 양도세 감면 요건(정부안)', url: 'https://bravo.etoday.co.kr/view/atc_view/19770' },
+    ],
+  },
+  {
+    date: '2026-12-02',
+    category: '법률',
+    title: '2026 세법개정안 국회 본회의 통과 — 다주택 중과 한시 완화, 장기거주소득공제 전환, 고령 1주택자 이주 감면 신설',
+    summary: '재경위 의결안이 본회의를 통과했다. 조정대상지역 다주택 양도세 중과는 2027년 양도분 +5/+10%p, 2028년 +10/+15%p로 한시 완화하고 2029년부터 +20/+30%p로 돌아간다. 1세대1주택 장기보유특별공제는 2028년 보유 연2%+거주 연6%(공제한도 20억), 2029년부터 거주 연8%(한도 10억)로 바뀐다. 조특법에 고령 1주택자 등 비수도권 이주 감면(60세 이상 2027년 50%·5억, 2028년 30%·3억, 60세 미만 이주·주택 취득 25%·2억, 15%·1억)이 신설됐다.',
+    affects: ['양도세', '판정기', '시나리오'],
+    engineStatus: '반영완료',
+    engineNote: 'constants.REFORM2026 값은 통과 보도와 일치. 중과 완화는 계산기·신고서·판정기 모두 적용, 장기거주소득공제는 「개정안 비교」 탭만. 기본공제 확대·비사업용 토지 +20%p의 통과 여부와 공포일·조문 번호는 미확인',
+    sources: [
+      { label: '세정일보 — 재경위 통과 조특법 개정안', url: 'https://www.sejungilbo.com/news/articleView.html?idxno=61372' },
+      { label: '국민일보 — 고령 1주택자 비수도권 이주 감면', url: 'https://www.kmib.co.kr/article/view.asp?arcid=1785749231&code=11151500&sid1=eco' },
+    ],
+  },
+  {
+    date: '2026-11-30',
+    category: '법률',
+    title: '국회 재정경제기획위원회, 2026 세법개정안 의결 — 고령자 이주 감면 나이 65세 → 60세',
+    summary: '재경위가 정부안을 수정 의결했다. 고령 1주택자 비수도권 이주 양도세 감면의 나이 요건을 65세에서 60세로 낮추고, 60세 미만도 비수도권으로 이주하며 주택을 취득하면 25%(2억)·15%(1억)를 감면하도록 신설했다. 매입임대 아파트를 공공에 양도할 때 감면, 부득이한 사유 비거주 인정기간 3년 → 4년 등도 함께 의결됐다.',
+    affects: ['양도세', '판정기'],
+    engineStatus: '반영완료',
+    engineNote: '고령자 이주 감면은 senior-relocation-reduction.js로 반영(2026-12-16). 매입임대 공공양도 감면·비거주 4년 인정은 미반영',
+    sources: [
+      { label: '세정일보 — 재경위 통과 조특법 개정안', url: 'https://www.sejungilbo.com/news/articleView.html?idxno=61372' },
+    ],
+  },
+  {
     date: '2026-12-05',
     category: '엔진점검',
     title: '종부세 연도별 규정을 법령 원문·부칙으로 대조 — 인구감소지역 주택 9억은 2025.8.14 이후 취득분부터',
@@ -352,7 +390,7 @@ export const LAW_UPDATES = [
  *   note    비고 (전제·한계)
  * 엔진 값과 이 표가 어긋나지 않도록 tests/web/law-audit.test.js 가 핵심 숫자를 엔진과 대조한다.
  */
-export const ENGINE_AUDIT_DATE = '2026-12-05';
+export const ENGINE_AUDIT_DATE = '2026-12-16';
 export const ENGINE_AUDIT = [
   { rule: '기본세율', law: '소득세법 §55①·§104①1', engine: '8단계 6%~45% (1,400만·5,000만·8,800만·1.5억·3억·5억·10억 구간)', where: 'transfer-tax.js baseBracket()', status: '현행일치', note: '2023.1.1 이후 양도분 세율표' },
   { rule: '양도차익 = 양도가액 − 취득가액 − 필요경비', law: '소득세법 §95①·§97, 시행령 §163', engine: '취득가액 + 취득세·법무사 수수료·취득 중개수수료 + 자본적 지출 + 양도 중개수수료·기타 양도비', where: 'transfer-tax.js calcSaleIncomeTaxDetailed()', status: '현행일치', note: '국세청 「2026 주택과 세금」 198~202쪽. 수익적 지출·대출이자는 불가, 감면받은 취득세는 제외' },
@@ -367,9 +405,10 @@ export const ENGINE_AUDIT = [
   { rule: '미등기 양도', law: '소득세법 §104①10·§91·§95②·§103', engine: '70%, 비과세·장기보유특별공제·기본공제 배제', where: 'constants.UNREGISTERED_RATE', status: '현행일치', note: '미등기 제외 자산(시행령 §168)은 「등기된 자산」으로 선택' },
   { rule: '조정대상지역 다주택 중과', law: '소득세법 §104⑦, 시행령 §167의3·§167의10', engine: '2주택 +20%p, 3주택 이상 +30%p, 장기보유특별공제 배제 (2026.5.10 이후 양도)', where: 'constants.REFORM2026.HEAVY_SURCHARGE_DEFAULT', status: '현행일치', note: '중과 주택수는 「비과세·중과 판정기」로 먼저 산정' },
   { rule: '지방소득세', law: '지방세법 §103의3', engine: '양도소득세의 10%', where: 'transfer-tax.js', status: '현행일치', note: '' },
-  { rule: '다주택 중과 한시 완화', law: '2026 세제개편 정부안', engine: '2027년 +5/+10%p, 2028년 +10/+15%p, 2029년~ +20/+30%p', where: 'constants.REFORM2026.HEAVY_SURCHARGE', status: '정부안', note: '국회 심의 중 — 양도일 2027년 이후 입력 시 참고 표시' },
-  { rule: '장기거주소득공제 전환 (주택)', law: '2026 세제개편 정부안', engine: '2028년 보유 2%+거주 6%(한도 20억), 2029년~ 거주 8%(한도 10억)', where: 'transfer-tax.js deductRates()', status: '정부안', note: '한도·공제율은 조세소위 쟁점 — 의결 후 갱신. 토지·건물은 표1 유지로 가정' },
+  { rule: '다주택 중과 한시 완화', law: '소득세법 개정 (2026.12.2 국회 본회의 통과)', engine: '2027년 +5/+10%p, 2028년 +10/+15%p, 2029년~ +20/+30%p', where: 'constants.REFORM2026.HEAVY_SURCHARGE', status: '국회통과', note: '양도일 2027·2028년이면 신고서 작성·중과 판정기에도 이 세율 적용. 공포된 조문·홈택스 세율구분 코드 확인 필요' },
+  { rule: '장기거주소득공제 전환 (주택)', law: '2026 세제개편 정부안', engine: '2028년 보유 2%+거주 6%(한도 20억), 2029년~ 거주 8%(한도 10억)', where: 'transfer-tax.js deductRates()', status: '국회통과', note: '통과 보도와 공제율·한도 일치(2026-12-16 확인). 계산기 「개정안 비교」에만 반영, 신고서 작성은 아직 현행 표2. 토지·건물은 표1 유지로 가정' },
   { rule: '비사업용 토지 과세 강화', law: '2026 세제개편 정부안', engine: '2028.1.1 이후 양도분 +20%p, 장기보유특별공제 배제', where: 'constants.REFORM2026.NONBIZ_LAND_*', status: '정부안', note: '국회 심의 중' },
+  { rule: '고령 1주택자 등 비수도권 이주 감면', law: '조세특례제한법 신설 (2026.12.2 국회 통과, 조문 번호 미확인)', engine: '60세 이상 2027년 50%(5억)·2028년 30%(3억), 60세 미만 이주·주택 취득 25%(2억)·15%(1억)', where: 'senior-relocation-reduction.js, 신고서 ⑦ 감면', status: '국회통과', note: '요건은 보도 기준. 주택 가격 상한·농특세·60세 미만 세부 요건은 조문 확인 필요. 감면 신고는 전산매체 파일을 만들지 않음' },
   { rule: '감면 (8년 자경·농지대토·공익사업 수용 등)', law: '조세특례제한법 §69·§70·§77·§133', engine: '계산하지 않음', where: '—', status: '미반영', note: '감면 대상이면 실제 세액이 더 적음 — 별도 검토' },
   { rule: '환산취득가액·개산공제', law: '소득세법 §97②2, 시행령 §163⑥·§176의2', engine: '계산하지 않음 (실지거래가액만)', where: '—', status: '미반영', note: '취득가액을 환산하면 필요경비는 기준시가의 3%만 인정 — 책자 202쪽' },
   { rule: '공동명의·지분 양도, 건물 감가상각비 차감', law: '소득세법 §97③, 시행령 §160', engine: '자동 계산하지 않음', where: '—', status: '미반영', note: '지분별 금액·감가상각비 차감 후 취득가액을 직접 입력' },

@@ -63,6 +63,46 @@ describe('buildTransferReturn — 양도소득세 신고서 (별지 제84호서�
     expect(r.form.main.l10).toBe(230_560_000);          // 427,500,000 × 60% − 25,940,000
   });
 
+  it('2027·2028년 양도분 중과는 2026.12.2 국회 통과 개정 세율(+5/+10%p, +10/+15%p)로 계산', () => {
+    const at = (saleDate, ownCount) => buildTransferReturn(bookCase({
+      asset: { saleDate }, filing: { filingDate: `${saleDate.slice(0, 4)}-04-20` }, house: { ownCount, isAdj: 1 },
+    }));
+    const r27 = at('2027-03-15', 2);
+    expect(r27.form.main.rate).toBeCloseTo(0.45);
+    expect(r27.form.main.l10).toBe(166_435_000);        // 427,500,000 × 45% − 25,940,000
+    expect(Math.abs(r27.engine.diff)).toBeLessThanOrEqual(2);
+    expect(r27.checks.some((c) => c.field === 'rateCode' && c.msg.includes('새 코드'))).toBe(true);
+    expect(at('2027-03-15', 3).form.main.l10).toBe(187_810_000);   // +10%p
+    expect(at('2028-03-15', 2).form.main.l10).toBe(187_810_000);   // +10%p
+    expect(at('2028-03-15', 3).form.main.l10).toBe(209_185_000);   // +15%p
+    expect(at('2029-03-15', 2).form.main.l10).toBe(230_560_000);   // +20%p 복귀
+  });
+
+  it('고령 1주택자 이주 감면: 요건 체크 → 감면세액 ⑪ 자동 계산 (산출세액 × 50%)', () => {
+    const senior = { apply: true, age: 66, oneHouse: true, metro: true, stay2Now: true, stay5Total: true, thirdParty: true, relocate: true };
+    const r = buildTransferReturn(bookCase({
+      asset: { saleDate: '2027-03-15' }, filing: { filingDate: '2027-04-20' }, adjust: { senior },
+    }));
+    expect(r.ok).toBe(true);
+    expect(r.form.main.l10).toBe(120_980_000);
+    expect(r.form.main.l11).toBe(60_490_000);
+    expect(r.form.sch1.reductionKind).toContain('이주');
+    expect(r.form.sch1.reductionRate).toBe(50);
+    expect(r.form.main.rural.l22).toBe(0);                // 농특세는 조문 확인 전이라 자동으로 매기지 않음
+    expect(r.checks.some((c) => c.msg.startsWith('직접 확인'))).toBe(true);
+    // 감면세액을 직접 넣으면 그 금액 우선
+    const manual = buildTransferReturn(bookCase({
+      asset: { saleDate: '2027-03-15' }, filing: { filingDate: '2027-04-20' }, adjust: { senior, reductionTax: 10_000_000 },
+    }));
+    expect(manual.form.main.l11).toBe(10_000_000);
+    // 요건 미충족이면 감면 없이 경고
+    const no = buildTransferReturn(bookCase({
+      asset: { saleDate: '2027-03-15' }, filing: { filingDate: '2027-04-20' }, adjust: { senior: { ...senior, relocate: false } },
+    }));
+    expect(no.form.main.l11).toBe(0);
+    expect(no.checks.some((c) => c.field === 'adjust.senior' && c.level === 'warn')).toBe(true);
+  });
+
   it('미등기 양도: 70% · 기본공제·장특공 없음 (세율구분 30)', () => {
     const r = buildTransferReturn(bookCase({
       asset: { kind: '토지', landArea: 100, bldgArea: 0, unregistered: true },
