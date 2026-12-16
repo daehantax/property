@@ -19,6 +19,9 @@ import {
   RECORD_STATUS, parseRecordFile, addRecords, setRecordStatus, markFiled, sortRecords, sanitizeRecord,
   recordToReturnPatch, localTaxSheet,
 } from '../../core/transfer-record.js';
+import { efileMissing, isEfileRequired } from '../../core/efile/efile-required.js';
+import { buildBjdIndex, parseAddress, decodeBjdTable } from '../../core/efile/bjd-address.js';
+import { BJD_DATA, BJD_SOURCE } from '../../core/efile/bjd-table.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -58,6 +61,10 @@ let lastRet = null;
 let lastFileUrl = null;
 let lastFileName = '';
 let printMask = true;
+let addrMsg = { taxpayer: '', asset: '' };
+let bjdIx;
+/** 법정동코드 색인 — 처음 쓸 때 한 번만 만든다 (코드표는 화면에 실려 있어 밖으로 묻지 않는다) */
+const bjdIndex = () => { if (bjdIx === undefined) bjdIx = BJD_DATA ? buildBjdIndex(decodeBjdTable(BJD_DATA)) : null; return bjdIx; };
 
 // ── 입력 칸 정의 ─────────────────────────────────────────────────────────────
 const opt = (o) => Object.entries(o).map(([value, v]) => ({ value, label: typeof v === 'string' ? v : v.label }));
@@ -159,7 +166,7 @@ const SECTIONS = [
     { p: 'agent.birth', label: '생년월일 8자리 (관리번호가 없을 때만)', type: 'text', mode: 'numeric' },
     { p: 'agent.phone', label: '전화번호', type: 'text', mode: 'tel' },
   ] },
-  { title: '⑨ 전자신고 파일에만 필요한 값', note: '홈택스 파일 변환신고에 올릴 파일을 만들 때만 씁니다. 법정동코드는 「행정표준코드관리시스템(code.go.kr)」의 법정동코드 조회에서 찾는 10자리 숫자입니다.', fields: [
+  { title: '⑨ 전자신고 파일에만 필요한 값', pre: 'addrFill', note: '홈택스 파일 변환신고에 올릴 파일을 만들 때만 씁니다. ②의 주소와 ④의 소재지를 적으면 법정동코드·지번·아파트 동호가 아래 칸에 자동으로 채워집니다(비어 있는 칸만). 법정동코드는 「행정표준코드관리시스템(code.go.kr)」의 법정동코드 조회에서 찾는 10자리 숫자입니다.', fields: [
     { p: 'efile.userId', label: '홈택스 사용자 ID (파일을 올릴 때 로그인하는 ID)', type: 'text' },
     { p: 'efile.variant', label: '세율별내역(03) 줄 구성', type: 'select', options: [
       { value: 'office', label: '기본 — 실무 프로그램 견본과 같은 구성' }, { value: 'spec', label: '대체 — 파일설명서 본문 해석 구성' }] },
@@ -192,6 +199,8 @@ const SAFE = 'autocomplete="off" autocorrect="off" autocapitalize="off" spellche
 const moneyRaw = (v) => { const t = String(v ?? '').trim(); const d = t.replace(/\D/g, ''); return (t.startsWith('-') ? '-' : '') + d; };
 const moneyText = (v) => { const r = moneyRaw(v); if (r === '' ) return ''; if (r === '-') return '-'; return (r.startsWith('-') ? '-' : '') + Number(r.replace('-', '')).toLocaleString('ko-KR'); };
 
+const STAR = '<span class="req" title="전자신고 파일에 꼭 필요한 칸">*</span>';
+
 function fieldHtml(f) {
   const v = get(S, f.p);
   const id = `f_${f.p.replace(/\./g, '_')}`;
@@ -211,14 +220,14 @@ function fieldHtml(f) {
   } else {
     input = `<input type="text" id="${id}" data-p="${f.p}" data-t="${f.type}" value="${esc(v)}" inputmode="${f.mode || (f.type === 'int' ? 'numeric' : f.type === 'num' ? 'decimal' : 'text')}" ${SAFE}>`;
   }
-  return `<div${cls}><label for="${id}">${esc(f.label)}</label>${input}</div>`;
+  return `<div${cls}><label for="${id}">${esc(f.label)}${isEfileRequired(f.p) ? STAR : ''}</label>${input}</div>`;
 }
 
 function buyersHtml() {
   return `<div id="buyers">${S.buyers.map((b, i) => `
     <div class="tr-row buyer">
-      <div><label>성명(상호)</label><input type="text" data-p="buyers.${i}.name" data-t="text" value="${esc(b.name)}" ${SAFE}></div>
-      <div><label>주민등록번호 · 사업자번호</label><input type="text" class="secret" data-p="buyers.${i}.rrn" data-t="rrn" value="${esc(b.rrn)}" inputmode="numeric" maxlength="14" ${SAFE}></div>
+      <div><label>성명(상호)${STAR}</label><input type="text" data-p="buyers.${i}.name" data-t="text" value="${esc(b.name)}" ${SAFE}></div>
+      <div><label>주민등록번호 · 사업자번호${STAR}</label><input type="text" class="secret" data-p="buyers.${i}.rrn" data-t="rrn" value="${esc(b.rrn)}" inputmode="numeric" maxlength="14" ${SAFE}></div>
       <div><label>지분 분자</label><input type="text" data-p="buyers.${i}.shareNum" data-t="int" value="${esc(b.shareNum)}" inputmode="numeric" ${SAFE}></div>
       <div><label>지분 분모</label><input type="text" data-p="buyers.${i}.shareDen" data-t="int" value="${esc(b.shareDen)}" inputmode="numeric" ${SAFE}></div>
       <div><label>양도인과의 관계</label><select data-p="buyers.${i}.relation" data-t="select">${opt(BUYER_RELATIONS).map((o) => `<option value="${o.value}"${b.relation === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>
@@ -241,19 +250,57 @@ function sch3Html() {
     return `<div class="tr-row exp">
         <div><label>항목 (구분코드)</label><select data-p="amounts.sch3.${i}.key" data-t="select" data-rerender="1">${items.replace(`value="${it.key}"`, `value="${it.key}" selected`)}</select></div>
         <div><label>지급금액</label><input type="text" data-p="amounts.sch3.${i}.amount" data-t="money" value="${esc(moneyText(r.amount))}" inputmode="numeric" ${SAFE}></div>
-        <div><label>거래상대방 상호${need ? '' : ' (선택)'}</label><input type="text" data-p="amounts.sch3.${i}.vendor" data-t="text" value="${esc(r.vendor || '')}" ${SAFE}></div>
+        <div><label>거래상대방 상호${need ? (actual ? STAR : '') : ' (선택)'}</label><input type="text" data-p="amounts.sch3.${i}.vendor" data-t="text" value="${esc(r.vendor || '')}" ${SAFE}></div>
         <div><label>사업자등록번호</label><input type="text" data-p="amounts.sch3.${i}.bizNo" data-t="text" value="${esc(r.bizNo || '')}" inputmode="numeric" ${need ? '' : 'disabled'} ${SAFE}></div>
         <div><label>지급일</label><input type="date" data-p="amounts.sch3.${i}.payDate" data-t="date" value="${esc(r.payDate || '')}" ${need ? '' : 'disabled'}></div>
-        <div><label>증빙종류</label><select data-p="amounts.sch3.${i}.evidence" data-t="select" ${need ? '' : 'disabled'}><option value="">선택</option>${opt(EVIDENCE_CODES).map((o) => `<option value="${o.value}"${String(r.evidence) === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>
+        <div><label>증빙종류${need && actual ? STAR : ''}</label><select data-p="amounts.sch3.${i}.evidence" data-t="select" ${need ? '' : 'disabled'}><option value="">선택</option>${opt(EVIDENCE_CODES).map((o) => `<option value="${o.value}"${String(r.evidence) === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>
         <button type="button" class="btn-del" data-del-exp="${i}">삭제</button>
       </div>`;
   }).join('')}</div>
     <button type="button" class="btn-sub" id="addExp" style="margin-top:10px">＋ 항목 추가</button></div>`;
 }
 
+function addrFillHtml() {
+  const ix = bjdIndex();
+  const line = (k) => (addrMsg[k] ? `<div class="tr-note addr-msg ${addrMsg[k].startsWith('✔') ? 'ok' : 'ng'}">${esc(addrMsg[k])}</div>` : '');
+  return `<div class="addr-fill">
+    ${ix ? `<button type="button" class="btn-sub" data-addr-fill="taxpayer">② 주소로 다시 채우기</button>
+      <button type="button" class="btn-sub" data-addr-fill="asset">④ 소재지로 다시 채우기</button>
+      <span class="tr-note">코드표: ${esc(BJD_SOURCE?.source || '')}${BJD_SOURCE?.asOf ? ` (${esc(BJD_SOURCE.asOf)} 기준)` : ''} · 폐지된 동 제외</span>`
+    : '<p class="tr-note">법정동코드표가 아직 실려 있지 않아 자동 채우기를 쓸 수 없습니다. 코드는 직접 넣어 주세요.</p>'}
+    ${line('taxpayer')}${line('asset')}</div>`;
+}
+
+const digitsOnly = (v) => String(v ?? '').replace(/\D/g, '');
+/**
+ * ②의 주소 · ④의 소재지 글자를 읽어 ⑨의 법정동코드·지번·아파트 칸을 채운다.
+ * onlyEmpty 면 이미 코드가 들어 있는 경우 건드리지 않는다(직접 고친 값을 지키려고).
+ */
+function fillAddr(which, onlyEmpty) {
+  const text = which === 'taxpayer' ? S.taxpayer.address : S.asset.address;
+  const dst = which === 'taxpayer' ? S.efile.taxpayerAddr : S.efile.assetAddr;
+  const label = which === 'taxpayer' ? '신고인 주소' : '양도자산 소재지';
+  const ix = bjdIndex();
+  if (!ix || !String(text || '').trim()) return false;
+  if (onlyEmpty && digitsOnly(dst.bjdCode).length === 10) return false;
+  const r = parseAddress(text, ix);
+  const put = (k, v) => { if (v !== '' && v != null && (!onlyEmpty || String(dst[k] ?? '').trim() === '')) dst[k] = v; };
+  if (r.bjdCode) dst.bjdCode = r.bjdCode;
+  if (r.lot) { put('lot', r.lot); if (!onlyEmpty || dst.lot === r.lot) dst.mountain = !!r.mountain; }
+  put('aptName', r.aptName); put('aptDong', r.aptDong); put('aptHo', r.aptHo);
+  addrMsg[which] = r.bjdCode
+    ? `✔ ${label}: ${r.bjdName} → ${r.bjdCode}${r.lot ? ` · 지번 ${r.mountain ? '산 ' : ''}${r.lot}` : ''}${r.aptDong || r.aptHo ? ` · ${r.aptDong ? `${r.aptDong}동 ` : ''}${r.aptHo ? `${r.aptHo}호` : ''}` : ''}${r.msg ? ` — ${r.msg}` : ''}`
+    : `✗ ${label}: ${r.msg}${r.candidates ? ` 후보: ${r.candidates.join(' / ')}` : ''}`;
+  dirty = true;
+  resetResult(true);
+  return true;
+}
+
 function renderForm() {
-  $('#trForm').innerHTML = SECTIONS.filter((s) => !s.show || s.show()).map((s) => `
+  $('#trForm').innerHTML = `<p class="tr-note"><span class="req">*</span> 표시는 홈택스 전자신고 파일을 만들 때 꼭 채워야 하는 칸입니다. 비어 있는 칸은 결과의 「전자신고 파일」 탭에서 한눈에 볼 수 있습니다.</p>`
+    + SECTIONS.filter((s) => !s.show || s.show()).map((s) => `
     <div class="tr-sec"><h2>${esc(s.title)}</h2>${s.note ? `<p class="tr-note">${esc(s.note)}</p>` : ''}
+      ${s.pre === 'addrFill' ? addrFillHtml() : ''}
       ${s.fields ? `<div class="tr-grid">${s.fields.filter((f) => !f.show || f.show()).map(fieldHtml).join('')}</div>` : ''}
       ${s.custom === 'buyers' ? buyersHtml() : ''}${s.custom === 'sch3' ? sch3Html() : ''}
     </div>`).join('');
@@ -278,6 +325,9 @@ function onInput(e) {
   set(S, p, v);
   dirty = true;
   resetResult(true);
+  if (e.type === 'change' && (p === 'taxpayer.address' || p === 'asset.address')) {
+    if (fillAddr(p === 'taxpayer.address' ? 'taxpayer' : 'asset', true)) { rerenderKeepingFocus(p); return; }
+  }
   if (e.type === 'change' && (RERENDER.has(p) || el.dataset.rerender)) rerenderKeepingFocus(p);
 }
 
@@ -482,8 +532,15 @@ function guideHtml(ret, input) {
     </ol></div>`;
 }
 
+function missingHtml(list) {
+  if (!list.length) return '<ul class="chk-list"><li class="info"><b>✔ 필수 칸이 모두 채워져 있습니다.</b></li></ul>';
+  return `<div class="tr-warn"><b>전자신고 파일에 꼭 필요한데 비어 있는 칸 ${list.length}개</b> — 누르면 그 칸으로 갑니다.
+    <div class="miss-list">${list.map((m) => `<button type="button" class="btn-sub" data-goto="${esc(m.p)}">${esc(m.label)}</button>`).join('')}</div></div>`;
+}
+
 function efilePanel() {
   return `<div class="guide">
+    <div id="efileMissing">${missingHtml(efileMissing(S))}</div>
     <p class="tr-note">홈택스 「세금신고 → 양도소득세 → <b>파일 변환신고</b>(회계프로그램으로 작성한 파일 제출)」에 올리는 파일입니다. 파일을 올리면 홈택스가 <b>형식검증 → 내용검증</b>을 하고, <b>「제출」은 직접 누르셔야</b> 신고가 접수됩니다. 검증에서 오류가 나오면 제출되지 않으니, 오류 문구를 확인해 값을 고치거나 「세율별내역 줄 구성」을 바꿔 다시 만들어 보세요.</p>
     <div class="tr-warn"><b>처음 쓰실 때 꼭 확인하세요.</b> 파일 규격은 국세청 「양도소득세 전자신고 파일설명서」 V5.17(2026.4.28)을 따랐고, 같은 규격의 다른 프로그램 견본 파일과 바이트 단위로 대조했습니다. 다만 <b>이 도구가 만든 파일을 실제 홈택스 형식검증에 올려 본 기록은 아직 없습니다.</b> 첫 건은 형식검증·내용검증 결과와 홈택스가 보여 주는 과세표준·세액이 신고서와 같은지 꼭 대조하고 제출하세요.</div>
     <button type="button" class="btn-primary" id="efileBtn">전자신고 파일 만들기</button>
@@ -540,8 +597,9 @@ function renderResult() {
         <button type="button" data-tab="local">지방소득세 (위택스)</button>
       </div>
       <div class="tr-tools" id="printTools">
-        <button type="button" class="btn-sub" id="printMasked">🖨 인쇄 — 주민번호 뒷자리 가림 (보관·고객 확인용)</button>
-        <button type="button" class="btn-sub" id="printFull">🖨 인쇄 — 전체 표시 (세무서 제출용)</button>
+        <button type="button" class="btn-primary" id="printFull">📄 신고서 PDF로 저장 · 인쇄 — 전체 표시 (세무서 제출용)</button>
+        <button type="button" class="btn-sub" id="printMasked">📄 PDF 저장 · 인쇄 — 주민번호 뒷자리 가림 (보관·고객 확인용)</button>
+        <p class="tr-note" style="flex-basis:100%">신고서·부표 1·부표 3 세 장이 한 번에 나옵니다. 인쇄 창의 <b>대상(프린터)</b>을 <b>「PDF로 저장」</b>으로 고르고 저장을 누르면 PDF 파일이 됩니다. 휴대폰에서는 공유 → 인쇄 → PDF 저장 순서입니다.</p>
       </div>
     </div>
     <div id="trSheets">
@@ -565,13 +623,28 @@ function showTab(tab) {
   document.querySelectorAll('#trTabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   document.querySelectorAll('#trSheets .tr-pane').forEach((p) => { p.hidden = p.dataset.pane !== tab; });
   $('#printTools').hidden = !['main', 'sch1', 'sch3'].includes(tab);
+  if (tab === 'efile') $('#efileMissing').innerHTML = missingHtml(efileMissing(S));
+}
+
+/** 비어 있는 필수 칸으로 이동 */
+function gotoField(p) {
+  const n = $(`#trForm [data-p="${CSS.escape(p)}"]`);
+  if (!n) return;
+  n.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  n.focus({ preventScroll: true });
+  n.classList.add('need-fill');
+  setTimeout(() => n.classList.remove('need-fill'), 2500);
 }
 
 function doPrint(mask) {
   printMask = mask;
   paintMain();
   document.body.classList.add('tr-printing');
-  const done = () => { document.body.classList.remove('tr-printing'); printMask = true; paintMain(); window.removeEventListener('afterprint', done); };
+  // 「PDF로 저장」의 기본 파일 이름은 문서 제목을 따른다 (이름·주민번호는 넣지 않는다)
+  const title = document.title;
+  const f = lastRet?.ret?.form;
+  if (f) document.title = `양도소득세신고서_${f.taxYear}_${f.filingType === 'final' ? '확정' : '예정'}_${(lastRet.input.filing.filingDate || '').replace(/-/g, '')}${mask ? '_가림' : ''}`;
+  const done = () => { document.title = title; document.body.classList.remove('tr-printing'); printMask = true; paintMain(); window.removeEventListener('afterprint', done); };
   window.addEventListener('afterprint', done);
   window.print();
 }
@@ -679,8 +752,10 @@ function makeEfile() {
   } catch (e) { ef = { ok: false, errors: [e.message], warnings: [] }; }
   if (lastFileUrl) { URL.revokeObjectURL(lastFileUrl); lastFileUrl = null; }
   const list = (arr, cls) => arr.map((t) => `<li class="${cls}">${esc(t)}</li>`).join('');
+  const missing = efileMissing(S);
+  $('#efileMissing').innerHTML = missingHtml(missing);
   if (!ef.ok) {
-    out.innerHTML = `<b>파일을 만들지 못했습니다.</b><ul class="chk-list">${list(ef.errors, 'error')}${list(ef.warnings || [], 'warn')}</ul>`;
+    out.innerHTML = `<b>파일을 만들지 못했습니다.</b>${missing.length ? ' 위의 비어 있는 칸부터 채워 주세요.' : ''}<ul class="chk-list">${list(ef.errors, 'error')}${list(ef.warnings || [], 'warn')}</ul>`;
     return;
   }
   lastFileUrl = URL.createObjectURL(new Blob([ef.bytes], { type: 'application/octet-stream' }));
@@ -845,7 +920,8 @@ function init() {
       const el = document.getElementById(t.dataset.peek);
       el.classList.remove('secret');
       setTimeout(() => el.classList.add('secret'), 4000);   // 4초 뒤 다시 가린다
-    } else if (t.id === 'addBuyer') { S.buyers.push({ name: '', rrn: '', shareNum: 1, shareDen: 1, relation: 'ZA' }); dirty = true; resetResult(true); renderForm(); }
+    } else if (t.dataset.addrFill) { fillAddr(t.dataset.addrFill, false); renderForm(); }
+    else if (t.id === 'addBuyer') { S.buyers.push({ name: '', rrn: '', shareNum: 1, shareDen: 1, relation: 'ZA' }); dirty = true; resetResult(true); renderForm(); }
     else if (t.dataset.delBuyer !== undefined) { S.buyers.splice(Number(t.dataset.delBuyer), 1); dirty = true; resetResult(true); renderForm(); }
     else if (t.id === 'addExp') { S.amounts.sch3.push({ key: 'capRepair', amount: '' }); dirty = true; resetResult(true); renderForm(); }
     else if (t.dataset.delExp !== undefined) { S.amounts.sch3.splice(Number(t.dataset.delExp), 1); dirty = true; resetResult(true); renderForm(); }
@@ -858,6 +934,7 @@ function init() {
     else if (t.id === 'printFull') doPrint(false);
     else if (t.id === 'efileBtn') makeEfile();
     else if (t.id === 'markFiledBtn') markActiveFiled();
+    else if (t.dataset.goto) gotoField(t.dataset.goto);
   });
   $('#trRecords').addEventListener('click', (e) => {
     const t = e.target;
