@@ -98,7 +98,7 @@ function addrFields(prefix, a, errors, label, required) {
     [`${prefix}_법정동코드`]: code,
     [`${prefix}_특수지코드`]: a?.mountain ? '1' : '0',
     [`${prefix}_번지`]: lot ? lot[0] : '',
-    [`${prefix}_호`]: lot ? (lot[1] || (required ? '0' : '')) : '',
+    [`${prefix}_호`]: lot ? (lot[1] || '0') : '',   // 호가 없으면 0 (파일설명서 02-6·05)
     [`${prefix}_아파트명`]: a?.aptName || '',
     [`${prefix}_아파트동`]: a?.aptDong || '',
     [`${prefix}_아파트호`]: a?.aptHo || '',
@@ -151,8 +151,14 @@ export function buildTransferEfile({ ret, input, efile }) {
   const push = (code, values) => lines.push({ code, bytes: packRecord(code, { 자료구분: code, 서식코드: EFILE_LAYOUT[code].form, ...values }, errors) });
 
   // ── 01 HEADER ──
-  const refund = m.l21 > 0 ? (ef.refund || {}) : {};
-  if (m.l21 > 0 && (!refund.bank || !digits(refund.account))) warnings.push('환급세액이 있습니다. 환급받을 은행·계좌번호를 입력하지 않으면 홈택스에서 따로 입력해야 합니다.');
+  let refund = m.l21 > 0 ? (ef.refund || {}) : {};
+  if (m.l21 >= 5_000_000) {
+    // 환급세액 500만원 이상은 파일에 계좌를 적을 수 없다 (파일설명서 01-16)
+    if (refund.bank || digits(refund.account)) warnings.push('환급세액이 500만원 이상이라 환급계좌를 파일에 넣지 않았습니다. 세무서에 「계좌개설(변경)신고서」를 따로 내야 합니다.');
+    else warnings.push('환급세액이 500만원 이상입니다. 환급계좌는 「계좌개설(변경)신고서」로 따로 신고해야 합니다.');
+    refund = {};
+  } else if (m.l21 > 0 && (!refund.bank || !digits(refund.account))) warnings.push('환급세액이 있습니다. 환급받을 은행·계좌번호를 입력하지 않으면 홈택스에서 따로 입력해야 합니다.');
+  if (digits(refund.account).length > 16) errors.push('환급 계좌번호는 16자리 이내여야 합니다(파일설명서 01-16).');
   push('01', {
     납세자ID: rrn,
     납세자구분: '01',
@@ -178,6 +184,8 @@ export function buildTransferEfile({ ret, input, efile }) {
     세무대리인생년월일: digits(agent.birth).length === 8 ? digits(agent.birth) : '',
   });
   if (filing.byAgent && !digits(agent.bizNo)) warnings.push('세무대리인 대리 신고인데 세무대리인 사업자등록번호가 비었습니다.');
+  if (filing.byAgent && !String(agent.name || '').trim()) errors.push('세무대리인 성명을 입력하세요(파일설명서 01-26 필수).');
+  if (filing.byAgent && !String(agent.mgmtNo || '').replace(/[^0-9A-Za-z]/g, '') && digits(agent.birth).length !== 8) errors.push('세무대리인 관리번호나 생년월일(8자리) 중 하나를 입력하세요(파일설명서 01-22·27).');
 
   // ── 02 기본사항 ──
   const phone = digits(tp.phone);
@@ -199,11 +207,15 @@ export function buildTransferEfile({ ret, input, efile }) {
 
   // ── 03 세율별내역 ──
   const rateCode = s1.rateCode.split('-')[1];
+  // 양도차손이면 과세표준을 음수 그대로 적는다 (파일설명서 03-8: 양도소득금액 + 기신고분 − 소득감면 − 기본공제)
+  const rawBase = m.l4 + m.l5 - m.l6 - m.l7;
+  const baseForFile = rawBase < 0 ? rawBase : m.l8;
+  if (rawBase < 0) warnings.push('양도차손 신고라 파일의 과세표준을 음수로 적었습니다(파일설명서 03-8). 홈택스 형식검증에서 음수 표기가 오류로 나오면 알려 주세요.');
   const amounts = {
     양도소득금액: m.l4,
     '기신고,결정,경정된양도소득금액합계': m.l5,
     양도소득기본공제: m.l7,
-    과세표준: m.l8,
+    과세표준: baseForFile,
     산출세액: m.l10,
     감면세액: m.l11,
     외국납부세액공제: m.l12,
@@ -213,7 +225,6 @@ export function buildTransferEfile({ ret, input, efile }) {
     '가산세-계': m.l16.total,
     '기신고,결정,경정세액': m.l17,
     자진납부할세액: m.l18,
-    분납할세액: m.l19,
     농어촌특별세_소득세감면세액: m.rural.l22,
     농어촌특별세_산출세액: m.rural.l24,
     농어촌특별세_자진납부할세액: m.rural.l27,
@@ -224,7 +235,9 @@ export function buildTransferEfile({ ret, input, efile }) {
   };
   const rateRow = { 국내외분: '1', 세율구분: rateCode, ...amounts, 세율: Math.round(m.rate * 10000) / 100 };
   const subRow = { 국내외분: '1', 세율구분: '00', ...amounts };
-  const totalRow = { 국내외분: 'Z', 세율구분: '00', ...amounts, 자진납부세액: m.l20, 농어촌특별세_자진납부세액: m.rural.l29 };
+  // 분납할세액·자진납부세액·농특세 분납·자진납부세액은 합계 행에만 (파일설명서 03-20·21·28·29)
+  const totalRow = { 국내외분: 'Z', 세율구분: '00', ...amounts, 분납할세액: m.l19, 자진납부세액: m.l20,
+    농어촌특별세_분납할세액: m.rural.l28, 농어촌특별세_자진납부세액: m.rural.l29 };
   if (variant === 'office') {
     // 세무사무소 프로그램 견본의 구성: 농특세율은 세율구분 행, 주민세율(10%)은 모든 행, 주민세 금액은 합계 행
     rateRow.농어촌특별세_세율 = 20; rateRow.주민세_세율 = 10; subRow.주민세_세율 = 10;
@@ -238,8 +251,6 @@ export function buildTransferEfile({ ret, input, efile }) {
     push('03', { 국내외분: 'Z', 세율구분: '98', 주민세_세율: 10 });
   } else {
     // 파일설명서 본문 해석: 소계 → 세율구분 → 합계, 지방소득세 금액 칸은 0, 주민세율은 합계 행에만
-    rateRow.자진납부세액 = m.l20; subRow.자진납부세액 = m.l20;
-    rateRow.농어촌특별세_자진납부세액 = m.rural.l29; subRow.농어촌특별세_자진납부세액 = m.rural.l29;
     if (m.rural.l24 > 0) rateRow.농어촌특별세_세율 = 20;
     totalRow.주민세_세율 = 10;
     push('03', subRow); push('03', rateRow); push('03', totalRow);
@@ -276,7 +287,8 @@ export function buildTransferEfile({ ret, input, efile }) {
   };
   const stdKind = ef.stdKind || (ret.summary.kind === '주택' ? 'house' : 'general');
   const stdCol = { house: '개별,공동주택', general: '일반건물', officetel: '오피스텔,상업용' }[stdKind] || '일반건물';
-  const std = s1.acqType === 'converted' || s1.stdSale.total > 0 || s1.stdAcq.total > 0;
+  // 환산가액이 아니면 기준시가 칸(46~55)은 0 (파일설명서 05-46~55)
+  const std = s1.acqType === 'converted';
   const acqEfile = { actual: '01', comparable: '02', appraisal: '03', converted: '04' }[s1.acqType];
   const exempt = s1.isExemptHouse;
   const pc = (y) => String(Math.min(Math.max(Math.trunc(y), 0), 10)).padStart(2, '0');
@@ -340,23 +352,27 @@ export function buildTransferEfile({ ret, input, efile }) {
   if (s1.landArea <= 0 && s1.bldgArea <= 0) errors.push('토지 또는 건물 면적을 입력하세요.');
 
   // ── 07 취득가액 및 필요경비 상세 ──
-  rows07.forEach((r, i) => {
+  // 구분코드 오름차순 (파일설명서 수록순서: 일련번호/구분코드/상세일련번호)
+  [...rows07].sort((a, b) => a.ecode.localeCompare(b.ecode)).forEach((r, i) => {
     if (r.need) {
+      // 지급금액이 있으면 사업자등록번호·지급일자·증빙종류 필수 (파일설명서 07-7~10)
       if (!r.vendor) errors.push(`부표3 「${r.label}」: 거래상대방 상호(성명)를 입력하세요.`);
+      if (digits(r.bizNo).length !== 10) errors.push(`부표3 「${r.label}」: 거래상대방 사업자등록번호 10자리를 입력하세요(파일설명서 07-7 필수).`);
+      if (!r.payDate) errors.push(`부표3 「${r.label}」: 지급일을 입력하세요(파일설명서 07-8 필수).`);
       if (!r.evidence) errors.push(`부표3 「${r.label}」: 증빙종류를 고르세요.`);
-      if (!r.payDate) warnings.push(`부표3 「${r.label}」: 지급일이 비었습니다.`);
     }
     lines.push({ code: '07', bytes: packRecord('07', {
       자료구분: '07', 서식코드: EFILE_LAYOUT['07'].form,
       필요경비신고자료일련번호: '000001',
       구분코드: r.ecode,
       상세일련번호: String(i + 1).padStart(6, '0'),
-      상호: r.vendor || '',
-      사업자등록번호: r.need ? r.bizNo : '',
+      // 상호는 필수 칸이라, 거래상대방을 적지 않는 항목은 항목 이름을 넣는다 (확인 필요)
+      상호: r.vendor || r.label.replace(/\s*[(—].*$/, '').slice(0, 20),
+      사업자등록번호: r.need ? digits(r.bizNo) : '',
       지급일자: r.need ? ymd(r.payDate) : '',
       지급금액: r.amount,
       증빙종류코드: r.need ? (r.evidence || 'ZZ') : 'ZZ',
-    }, r.need ? errors : []) });
+    }, errors) });
   });
 
   if (errors.length) return { ok: false, errors: [...new Set(errors)], warnings };

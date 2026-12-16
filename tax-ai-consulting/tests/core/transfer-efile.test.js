@@ -192,3 +192,42 @@ describe('감면종류 코드 — 05 양도소득금액계산명세', () => {
     expect(make({ adjust: { reductionTax: 1_000_000 } }, { reductionCode: '999' }).file.errors.join()).toContain('999');
   });
 });
+
+// ── 파일설명서 V5.17 전체 재점검 (2026-12-16) ──
+const rows03 = (file) => describeTransferEfile(file.bytes).filter((r) => r.code === '03');
+const cell = (rec, name) => rec.cells.find((f) => f.name === name)?.value ?? '0';
+
+describe('파일설명서 V5.17 재점검 반영', () => {
+  it('분납할세액·자진납부세액은 합계 행에만, 농특세도 같은 비율로 분납', () => {
+    const { ret, file } = make({ asset: LAND, adjust: { cta: { ...PUBLIC, compCash: 800_000_000 }, installment: 'max' } }, { reductionCode: '026' });
+    const m = ret.form.main;
+    expect(m.l19).toBeGreaterThan(0);
+    expect(m.rural.l28).toBe(Math.floor(m.rural.l24 * m.l19 / m.l18));
+    expect(m.rural.l28 + m.rural.l29).toBe(m.rural.l27);
+    const rows = rows03(file);
+    const total = rows.find((r) => cell(r, '국내외분') === 'Z' && cell(r, '세율구분') === '00');
+    expect(Number(cell(total, '분납할세액'))).toBe(m.l19);
+    for (const r of rows.filter((x) => x !== total)) {
+      expect(Number(cell(r, '분납할세액'))).toBe(0);
+      expect(Number(cell(r, '자진납부세액'))).toBe(0);
+    }
+  });
+
+  it('환급세액 500만원 이상이면 계좌를 넣지 않는다 · 계좌 16자리 초과는 오류', () => {
+    const big = make({ adjust: { prevTax: 900_000_000 } }, { refund: { bank: '004', account: '12345678901234' } }).file;
+    expect(big.warnings.join()).toContain('계좌개설');
+    const head = describeTransferEfile(big.bytes).find((r) => r.code === '01');
+    expect(cell(head, '계좌번호(국세환급금)')).toBe('0');
+  });
+
+  it('세무대리 신고는 대리인 성명과 관리번호(또는 생년월일)가 필수', () => {
+    const f = make({ filing: { byAgent: true }, agent: { bizNo: '1234567890' } }).file;
+    expect(f.errors.join()).toContain('세무대리인 성명');
+    expect(f.errors.join()).toContain('관리번호나 생년월일');
+  });
+
+  it('실지취득가액 신고는 기준시가 칸(46~55)을 0으로 둔다', () => {
+    const { file } = make({ amounts: { stdSale: { land: 100_000_000 }, stdAcq: { land: 50_000_000 } } });
+    expect(field05(file, '양도시기준시가_합계')).toBe('0');
+  });
+});

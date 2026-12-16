@@ -111,12 +111,12 @@ export const SCH3_ITEMS = [
   { key: 'regTax', code: '113', ecode: '11301', group: 'acq1', label: '등록세 (2010년 이전 취득분)', need: false },
   { key: 'acqLegalFee', code: '114', ecode: '11401', group: 'acq1', label: '법무사비용', need: true },
   { key: 'acqBrokerFee', code: '115', ecode: '11501', group: 'acq1', label: '취득 중개수수료', need: true },
-  { key: 'acqOther', code: '116', ecode: '11601', group: 'acq1', label: '기타 부대비용', need: true },
+  { key: 'acqOther', code: '116', ecode: '11601', group: 'acq1', label: '기타 부대비용', need: false },
   { key: 'selfBuilt', code: '120', ecode: '12001', group: 'acq2', label: '자기가 제조·생산·건설한 자산 (신축 원가)', need: true },
   { key: 'suitLawyerAcq', code: '131', ecode: '13101', group: 'add', label: '취득 시 쟁송비 — 변호사비용', need: true },
   { key: 'suitOtherAcq', code: '132', ecode: '13201', group: 'add', label: '취득 시 쟁송비 — 기타비용', need: false },
   { key: 'buyerPaidTax', code: '133', ecode: '13301', group: 'add', label: '매수자 부담 양도소득세', need: false },
-  { key: 'addOther', code: '134', ecode: '13401', group: 'add', label: '가산항목 기타 (약정 이자상당액 등)', need: true },
+  { key: 'addOther', code: '134', ecode: '13401', group: 'add', label: '가산항목 기타 (약정 이자상당액 등)', need: false },
   { key: 'depreciation', code: '141', ecode: '14101', group: 'sub', label: '감가상각비 (사업소득 필요경비 산입분)', need: false },
   { key: 'capImprove', code: '260', ecode: '26001', group: 'cap', label: '용도변경·개량·이용편의를 위한 지출', need: true },
   { key: 'capElevator', code: '260', ecode: '26002', group: 'cap', label: '엘리베이터·냉난방 설치', need: true },
@@ -124,14 +124,14 @@ export const SCH3_ITEMS = [
   { key: 'capRestore', code: '260', ecode: '26004', group: 'cap', label: '재해 등으로 인한 자산의 원상복구', need: true },
   { key: 'devCharge', code: '261', ecode: '26101', group: 'cap', label: '개발부담금·재건축부담금', need: false },
   { key: 'capRepair', code: '260', ecode: '26005', group: 'cap', label: '자산가치 증가 등 수선비 (확장·샤시·보일러 교체 등)', need: true },
-  { key: 'capOther', code: '260', ecode: '26009', group: 'cap', label: '자본적 지출 기타', need: true },
+  { key: 'capOther', code: '260', ecode: '26009', group: 'cap', label: '자본적 지출 기타', need: false },
   { key: 'suitLawyerAfter', code: '271', ecode: '27101', group: 'suit', label: '취득 후 쟁송비용 — 변호사비용', need: true },
   { key: 'suitOtherAfter', code: '272', ecode: '27201', group: 'suit', label: '취득 후 쟁송비용 — 기타 소송·화해비용', need: false },
   { key: 'beneficiaryCharge', code: '281', ecode: '28101', group: 'etc', label: '수익자부담금', need: false },
   { key: 'landClear', code: '280', ecode: '28001', group: 'etc', label: '토지 장애 철거비', need: true },
   { key: 'roadCost', code: '280', ecode: '28002', group: 'etc', label: '도로시설비 등', need: true },
   { key: 'erosionCost', code: '280', ecode: '28003', group: 'etc', label: '사방사업 소요비용', need: true },
-  { key: 'etcOther', code: '280', ecode: '28009', group: 'etc', label: '기타비용 기타 (이월과세 증여세 상당액 등)', need: true },
+  { key: 'etcOther', code: '280', ecode: '28009', group: 'etc', label: '기타비용 기타 (이월과세 증여세 상당액 등)', need: false },
   { key: 'saleBrokerFee', code: '290', ecode: '29001', group: 'sale', label: '양도 시 중개수수료 등 직접 지출비용 (신고서 작성비용·공증비용·인지대 포함)', need: true },
   { key: 'bondLoss', code: '291', ecode: '29101', group: 'sale', label: '국민주택채권·토지개발채권 매각차손 등', need: false },
 ];
@@ -701,6 +701,8 @@ export function buildTransferReturn(input) {
   const ruralAuto = String(adj.ruralBase ?? '').trim() === '' && autoReduction && useCta;
   const ruralBase = Math.min(ruralAuto ? cta.rural.base : pos(adj.ruralBase), reductionTax);
   const ruralTax = Math.floor(ruralBase * 0.2);
+  // 양도세를 분납하면 농특세도 같은 비율로 분납한다 (파일설명서 V5.17 03-28, 농어촌특별세법 §9②)
+  const ruralInstallment = installment > 0 && payable > 0 ? Math.floor(ruralTax * installment / payable) : 0;
   if (reductionTax > 0 && !adj.reductionKind && !seniorOk && !ctaOk) note('warn', 'reductionKind', '감면세액이 있으면 감면 종류(근거 조문)를 적고 감면신청서를 따로 제출해야 합니다.');
 
   // ── 개인지방소득세 (참고) — 과세표준 × 지방소득세율 = 국세 산출세액의 10%, 10원 미만 버림 ──
@@ -786,7 +788,7 @@ export function buildTransferReturn(input) {
       l16: { file: penFile, pay: penPay, book: penBook, total: penaltyTotal, notes: penaltyNotes },
       l17: prevTax, l18: payable, l19: installment, l20: payNow, l21: refund,
       installmentMax,
-      rural: { l22: ruralBase, rate: ruralBase > 0 ? 0.2 : 0, l24: ruralTax, l27: ruralTax, l28: 0, l29: ruralTax, l30: 0 },
+      rural: { l22: ruralBase, rate: ruralBase > 0 ? 0.2 : 0, l24: ruralTax, l27: ruralTax, l28: ruralInstallment, l29: ruralTax - ruralInstallment, l30: 0 },
     },
     sch1: {
       rateCode: `1-${rateCode}`, assetCode,
@@ -830,7 +832,7 @@ export function buildTransferReturn(input) {
     summary: {
       heavy, isWvr, unregistered, kind, holdYears, holdText: hp.text, redevVerdict: redev?.verdict || null,
       reduction: useCta ? cta : (cta && !cta.applies ? cta : null),
-      totalDue: payNow + ruralTax,                // 신고 때 낼 국세(양도세 + 농특세)
+      totalDue: payNow + ruralTax - ruralInstallment,                // 신고 때 낼 국세(양도세 + 농특세)
       grandTotal: Math.max(payable, 0) + ruralTax + localTax,
     },
   };

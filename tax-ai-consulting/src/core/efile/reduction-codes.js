@@ -160,7 +160,7 @@ export function pickReductionCode({ ret, input, code, farmPostMgmt }) {
   if (out.code && out.incomeReduction > 0 && !INCOME_REDUCTION_CODES.includes(out.code)) {
     errors.push(`소득금액 감면(⑥)은 감면종류 ${INCOME_REDUCTION_CODES.join('·')}에만 쓸 수 있습니다(파일설명서 03 레코드).`);
   }
-  if (out.taxIncome > pos(s1.l18)) errors.push('감면소득금액이 양도소득금액보다 큽니다(파일설명서 05-42 점검).');
+  if (out.taxIncome + out.incomeReduction > pos(s1.l18)) errors.push('감면소득금액이 양도소득금액보다 큽니다(파일설명서 05-42 점검).');
   if (out.code && !(out.rate > 0) && m.l11 > 0) warnings.push('감면율이 비어 있습니다. 홈택스 내용검증에서 감면율을 요구하면 화면에서 고치세요.');
   if (out.code === '001' || out.code === '035') warnings.push('자경농지 감면신청서(조특령 §66)는 이 파일에 들어가지 않습니다. 신고서와 함께 감면신청서를 따로 제출하세요(홈택스 제출 메뉴는 직접 확인).');
   if (out.code === '046') warnings.push('농지대토 감면신청서(조특령 §67)는 이 파일에 들어가지 않습니다. 신고서와 함께 감면신청서를 따로 제출하세요(홈택스 제출 메뉴는 직접 확인).');
