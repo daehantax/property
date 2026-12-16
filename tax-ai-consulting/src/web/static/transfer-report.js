@@ -6,7 +6,8 @@
  *  - localStorage / sessionStorage / indexedDB / 쿠키에 입력값을 쓰지 않는다 (상태는 메모리 변수 S 에만 둔다).
  *  - 주소(URL)·콘솔 로그에 입력값을 싣지 않는다.
  *  - 저장은 사용자가 정한 암호로 암호화한 파일(AES-GCM)로만 한다.
- *    여러 신고 건은 「보관함」 파일 하나에 모아 저장하고, 고객 이름·양도일로 다시 연다 (core/transfer-case-box.js).
+ *    단, 여러 신고 건을 모으는 「보관함」 파일은 석제 님 요청(2026-12-16)으로 암호 없이(주민번호 포함) PC에 저장한다
+ *    (core/transfer-case-box.js). 주민번호는 화면에 가리지 않고 보인다. 예전 암호 파일도 열 수 있다.
  */
 
 import {
@@ -24,7 +25,7 @@ import { efileMissing, isEfileRequired } from '../../core/efile/efile-required.j
 import { buildBjdIndex, parseAddress, decodeBjdTable } from '../../core/efile/bjd-address.js';
 import { BJD_DATA, BJD_SOURCE } from '../../core/efile/bjd-table.js';
 import {
-  emptyBox, hasCaseContent, upsertCase, removeCase, listCases, readBox, BOX_KIND,
+  emptyBox, hasCaseContent, upsertCase, removeCase, listCases, readBox, boxToText, BOX_KIND,
 } from '../../core/transfer-case-box.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -65,13 +66,12 @@ let dirty = false;
 // 신고 건 보관함 — 메모리에만 있다가 「이 건 저장」 때 암호화 파일로 저장된다
 let BOX = emptyBox();
 let boxDirty = false;    // 보관함에서 뺀 건 등, 파일에 아직 반영 안 된 변경
-let boxPw = null;        // 이번에 연 보관함의 암호 (메모리에만, 창을 닫으면 사라짐)
 let boxHandle = null;    // 크롬·엣지: 연 파일에 그대로 덮어쓰기 위한 손잡이
 let boxQuery = '';
 let lastRet = null;
 let lastFileUrl = null;
 let lastFileName = '';
-let printMask = true;
+let printMask = false;   // 화면 신고서는 주민번호를 그대로 보인다 (가림은 인쇄 버튼에서 고름)
 let addrMsg = { taxpayer: '', asset: '' };
 let bjdIx;
 /** 법정동코드 색인 — 처음 쓸 때 한 번만 만든다 (코드표는 화면에 실려 있어 밖으로 묻지 않는다) */
@@ -225,7 +225,7 @@ function fieldHtml(f) {
   } else if (f.type === 'date') {
     input = `<input type="date" id="${id}" data-p="${f.p}" data-t="date" value="${esc(v)}" min="1950-01-01" max="2099-12-31">`;
   } else if (f.type === 'rrn') {
-    input = `<div class="rrn-wrap"><input type="text" id="${id}" class="secret" data-p="${f.p}" data-t="rrn" value="${esc(v)}" inputmode="numeric" maxlength="14" placeholder="13자리" ${SAFE}><button type="button" class="btn-sub" data-peek="${id}">보기</button></div>`;
+    input = `<input type="text" id="${id}" data-p="${f.p}" data-t="rrn" value="${esc(v)}" inputmode="numeric" maxlength="14" placeholder="13자리" ${SAFE}>`;
   } else if (f.type === 'money') {
     input = `<input type="text" id="${id}" data-p="${f.p}" data-t="money" value="${esc(moneyText(v))}" inputmode="numeric" ${SAFE}>`;
   } else {
@@ -238,7 +238,7 @@ function buyersHtml() {
   return `<div id="buyers">${S.buyers.map((b, i) => `
     <div class="tr-row buyer">
       <div><label>성명(상호)${STAR}</label><input type="text" data-p="buyers.${i}.name" data-t="text" value="${esc(b.name)}" ${SAFE}></div>
-      <div><label>주민등록번호 · 사업자번호${STAR}</label><input type="text" class="secret" data-p="buyers.${i}.rrn" data-t="rrn" value="${esc(b.rrn)}" inputmode="numeric" maxlength="14" ${SAFE}></div>
+      <div><label>주민등록번호 · 사업자번호${STAR}</label><input type="text" data-p="buyers.${i}.rrn" data-t="rrn" value="${esc(b.rrn)}" inputmode="numeric" maxlength="14" ${SAFE}></div>
       <div><label>지분 분자</label><input type="text" data-p="buyers.${i}.shareNum" data-t="int" value="${esc(b.shareNum)}" inputmode="numeric" ${SAFE}></div>
       <div><label>지분 분모</label><input type="text" data-p="buyers.${i}.shareDen" data-t="int" value="${esc(b.shareDen)}" inputmode="numeric" ${SAFE}></div>
       <div><label>양도인과의 관계</label><select data-p="buyers.${i}.relation" data-t="select">${opt(BUYER_RELATIONS).map((o) => `<option value="${o.value}"${b.relation === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>
@@ -655,7 +655,7 @@ function doPrint(mask) {
   const title = document.title;
   const f = lastRet?.ret?.form;
   if (f) document.title = `양도소득세신고서_${f.taxYear}_${f.filingType === 'final' ? '확정' : '예정'}_${(lastRet.input.filing.filingDate || '').replace(/-/g, '')}${mask ? '_가림' : ''}`;
-  const done = () => { document.title = title; document.body.classList.remove('tr-printing'); printMask = true; paintMain(); window.removeEventListener('afterprint', done); };
+  const done = () => { document.title = title; document.body.classList.remove('tr-printing'); printMask = false; paintMain(); window.removeEventListener('afterprint', done); };
   window.addEventListener('afterprint', done);
   window.print();
 }
@@ -885,17 +885,18 @@ function renderCases() {
     const cur = c.id === S.caseId;
     const status = c.recordId && filedIds.has(c.recordId) ? '<span class="case-badge ok">신고 완료</span>' : '<span class="case-badge">작성 중</span>';
     return `<tr${cur ? ' class="case-cur"' : ''}><td><b>${esc(c.name)}</b>${cur ? ' <span class="case-badge cur">지금 화면</span>' : ''}</td>
-      <td>${esc(c.saleDate || '-')}</td><td>${esc(c.kind)}${c.address ? `<br><span class="tr-note">${esc(c.address)}</span>` : ''}</td>
+      <td>${esc(c.rrn ? formatRrn(c.rrn) : '-')}</td><td>${esc(c.saleDate || '-')}</td><td>${esc(c.kind)}${c.address ? `<br><span class="tr-note">${esc(c.address)}</span>` : ''}</td>
       <td>${esc(FILING_TYPES[c.filingType]?.label || '')} ${status}</td><td class="tr-note">${esc(c.savedAt || '-')}</td>
       <td style="white-space:nowrap"><button type="button" class="btn-sub" data-case-open="${c.id}">열기</button> <button type="button" class="btn-sub btn-danger" data-case-del="${c.id}">빼기</button></td></tr>`;
   };
   el.innerHTML = `<div class="tr-sec"><h2>신고 건 보관함 ${all ? `(${all}건)` : ''}</h2>
-    <p class="tr-note">「💾 이 건 저장」을 누르면 지금 화면의 건이 보관함에 들어가고, 보관함 전체가 <b>암호 걸린 파일 하나</b>로 PC에 저장됩니다.
+    <p class="tr-note">「💾 이 건 저장」을 누르면 지금 화면의 건이 보관함에 들어가고, 보관함 전체가 <b>파일 하나</b>로 PC에 저장됩니다.
     다음에 「📂 보관함 열기」로 그 파일을 열면 고객 이름·양도일 목록에서 골라 다시 고치고 신고서·전산매체를 다시 내려받을 수 있습니다.
     같은 건을 다시 저장하면 새로 늘지 않고 덮어씁니다.</p>
+    <p class="tr-note" style="color:#b03a2e">⚠ 보관함 파일에는 주민번호가 암호 없이 그대로 들어 있습니다. 공유 폴더 등 다른 사람이 볼 수 있는 곳에 두지 마세요.</p>
     ${all ? `<input type="search" id="caseSearch" placeholder="고객 이름·양도일로 찾기" value="${esc(boxQuery)}" style="padding:8px;margin:8px 0;width:260px;max-width:100%">
-    <div style="overflow-x:auto"><table class="case-table"><thead><tr><th>고객</th><th>양도일</th><th>자산</th><th>신고</th><th>저장</th><th></th></tr></thead>
-    <tbody>${rows.length ? rows.map(row).join('') : '<tr><td colspan="6" class="tr-note">찾는 건이 없습니다.</td></tr>'}</tbody></table></div>`
+    <div style="overflow-x:auto"><table class="case-table"><thead><tr><th>고객</th><th>주민번호</th><th>양도일</th><th>자산</th><th>신고</th><th>저장</th><th></th></tr></thead>
+    <tbody>${rows.length ? rows.map(row).join('') : '<tr><td colspan="7" class="tr-note">찾는 건이 없습니다.</td></tr>'}</tbody></table></div>`
     : '<p class="tr-note" style="margin-top:6px">아직 보관함이 비어 있습니다. 저장해 둔 보관함 파일이 있으면 「📂 보관함 열기」를 누르세요.</p>'}
     ${boxDirty ? '<p class="tr-note" style="color:#b03a2e">보관함에서 뺀 건이 있습니다. 「💾 이 건 저장」을 눌러야 파일에 반영됩니다.</p>' : ''}</div>`;
 }
@@ -929,12 +930,7 @@ async function saveCase() {
     BOX = res.box; S.caseId = res.id; replaced = res.replaced; saved = true;
   } else if (!BOX.cases.length) { msg('고객 이름이나 양도일을 먼저 입력하세요.'); return; }
   BOX.records = S.records;
-  if (!boxPw) {
-    const pw = await askPassword('보관함 파일에 걸 암호를 정하세요. 직원과 함께 쓸 암호로 정하고, 잊으면 파일을 열 수 없습니다.', true);
-    if (pw === null) return;
-    boxPw = pw;
-  }
-  const text = await encryptState({ kind: BOX_KIND, cases: BOX.cases, records: BOX.records }, boxPw);
+  const text = boxToText(BOX, nowStamp());
   const where = await writeBoxFile(text);
   if (where === null) { renderCases(); msg('저장을 취소했습니다.'); return; }
   dirty = false; boxDirty = false;
@@ -943,16 +939,23 @@ async function saveCase() {
 }
 
 async function openBoxText(text, handle) {
-  const pw = await askPassword('보관함 파일의 암호를 입력하세요.', false);
-  if (pw === null) return;
   let obj;
-  try { obj = await decryptState(text, pw); } catch { msg('열지 못했습니다. 암호가 틀렸거나 파일이 손상되었습니다.'); return; }
-  const { box, openId } = readBox(obj, sanitizers);
-  BOX = box; boxPw = pw; boxHandle = handle || null; boxDirty = false; boxQuery = '';
+  try { obj = JSON.parse(text); } catch { msg('보관함 파일이 아닙니다.'); return; }
+  let legacy = false;
+  if (obj && obj.app === 'yangdo-return') {   // 예전 암호 파일
+    const pw = await askPassword('예전에 암호 걸어 저장한 파일입니다. 그때 정한 암호를 입력하세요.', false);
+    if (pw === null) return;
+    try { obj = await decryptState(text, pw); } catch { msg('열지 못했습니다. 암호가 틀렸거나 파일이 손상되었습니다.'); return; }
+    legacy = true;
+  }
+  let res;
+  try { res = readBox(obj, sanitizers); } catch { msg('보관함 파일이 아닙니다.'); return; }
+  const { box, openId } = res;
+  BOX = box; boxHandle = legacy ? null : (handle || null); boxDirty = legacy; boxQuery = '';
   S = blank(); S.records = box.records;
   if (openId) openCase(openId, true); else { renderForm(); renderRecords(); resetResult(false); dirty = false; }
   renderCases();
-  msg(openId ? '예전 방식 저장 파일을 열었습니다. 「이 건 저장」하면 보관함 파일로 바뀝니다.' : `보관함을 열었습니다 (${box.cases.length}건). 목록에서 「열기」를 누르세요.`);
+  msg(openId ? '예전 방식 저장 파일을 열었습니다. 「이 건 저장」하면 새 보관함 파일(암호 없음)로 저장됩니다.' : `보관함을 열었습니다 (${box.cases.length}건). 목록에서 「열기」를 누르세요.`);
 }
 async function openBox() {
   if ((dirty || boxDirty) && !window.confirm('저장하지 않은 내용이 있습니다. 다른 보관함을 열까요?')) return;
@@ -1035,11 +1038,7 @@ function init() {
   form.addEventListener('change', onInput);
   form.addEventListener('click', (e) => {
     const t = e.target;
-    if (t.dataset.peek) {
-      const el = document.getElementById(t.dataset.peek);
-      el.classList.remove('secret');
-      setTimeout(() => el.classList.add('secret'), 4000);   // 4초 뒤 다시 가린다
-    } else if (t.dataset.addrFill) { fillAddr(t.dataset.addrFill, false); renderForm(); }
+    if (t.dataset.addrFill) { fillAddr(t.dataset.addrFill, false); renderForm(); }
     else if (t.id === 'addBuyer') { S.buyers.push({ name: '', rrn: '', shareNum: 1, shareDen: 1, relation: 'ZA' }); dirty = true; resetResult(true); renderForm(); }
     else if (t.dataset.delBuyer !== undefined) { S.buyers.splice(Number(t.dataset.delBuyer), 1); dirty = true; resetResult(true); renderForm(); }
     else if (t.id === 'addExp') { S.amounts.sch3.push({ key: 'capRepair', amount: '' }); dirty = true; resetResult(true); renderForm(); }
@@ -1081,7 +1080,7 @@ function init() {
   $('#clearBtn').addEventListener('click', () => {
     if ((dirty || boxDirty || BOX.cases.length) && !window.confirm('화면의 입력과 열어 둔 보관함 목록을 모두 지울까요? (PC에 저장한 파일은 그대로 남습니다)')) return;
     S = blank(); dirty = false;
-    BOX = emptyBox(); boxPw = null; boxHandle = null; boxDirty = false; boxQuery = '';
+    BOX = emptyBox(); boxHandle = null; boxDirty = false; boxQuery = '';
     resetResult(false);
     renderForm(); renderRecords(); renderCases();
     msg('모두 지웠습니다.');

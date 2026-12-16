@@ -1,7 +1,8 @@
 /**
  * 양도세 신고 건 보관함 — 여러 신고 건을 한 파일에 모아 두고, 고객 이름·양도일로 다시 찾아 여는 기능의 계산 부분
  *
- * 보관함은 화면의 메모리에만 있다가, 사용자가 「이 건 저장」을 누를 때 암호화 파일(.yangdo) 하나로 PC에 저장된다.
+ * 보관함은 화면의 메모리에만 있다가, 사용자가 「이 건 저장」을 누를 때 파일(.yangdo, 암호 없는 JSON) 하나로 PC에 저장된다.
+ * 석제 님 요청(2026-12-16)으로 주민등록번호도 그대로 저장하고 다시 열면 채워진다 — 파일을 다른 사람이 볼 수 있는 곳에 두면 안 된다.
  * 이 모듈은 서버·브라우저 저장소를 쓰지 않는 순수 함수만 둔다 (tests/web/transfer-report-privacy.test.js 가 검사).
  *
  * 보관함 모양: { kind: 'yangdo-box', cases: [{ id, savedAt, state }], records: [...] }
@@ -31,13 +32,19 @@ export function caseState(st) {
   return JSON.parse(JSON.stringify(rest));
 }
 
-/** 목록에 보일 요약 — 주민번호는 넣지 않는다 */
+/** 파일에 쓸 글 (암호 없음 — 주민번호가 그대로 들어 있다) */
+export function boxToText(box, savedAt = '') {
+  return JSON.stringify({ app: BOX_KIND, v: 2, kind: BOX_KIND, savedAt, cases: box.cases.map((c) => ({ ...c, state: caseState(c.state) })), records: box.records || [] });
+}
+
+/** 목록에 보일 요약 (주민번호 포함) */
 export function caseSummary(c) {
   const st = c.state || {};
   const addr = String(st.asset?.address || '');
   return {
     id: c.id,
     name: st.taxpayer?.name || '(이름 없음)',
+    rrn: String(st.taxpayer?.rrn || ''),
     saleDate: st.asset?.saleDate || '',
     kind: st.asset?.kind || '',
     filingType: st.filing?.type || '',
