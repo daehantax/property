@@ -14,6 +14,7 @@ const FILES = [
   'src/web/static/transfer-report.js', 'src/core/transfer-return.js',
   'src/core/efile/transfer-efile.js', 'src/core/efile/cp949.js', 'src/core/efile/transfer-efile-layout.js',
   'src/core/transfer-record.js', 'src/core/efile/efile-required.js', 'src/core/efile/bjd-address.js', 'src/core/efile/bjd-table.js',
+  'src/core/transfer-case-box.js',
 ];
 
 describe('양도세 신고서 — 인적사항이 밖으로 나가지 않는 설계', () => {

@@ -6,6 +6,7 @@
  *  - localStorage / sessionStorage / indexedDB / 쿠키에 입력값을 쓰지 않는다 (상태는 메모리 변수 S 에만 둔다).
  *  - 주소(URL)·콘솔 로그에 입력값을 싣지 않는다.
  *  - 저장은 사용자가 정한 암호로 암호화한 파일(AES-GCM)로만 한다.
+ *    여러 신고 건은 「보관함」 파일 하나에 모아 저장하고, 고객 이름·양도일로 다시 연다 (core/transfer-case-box.js).
  */
 
 import {
@@ -22,6 +23,9 @@ import {
 import { efileMissing, isEfileRequired } from '../../core/efile/efile-required.js';
 import { buildBjdIndex, parseAddress, decodeBjdTable } from '../../core/efile/bjd-address.js';
 import { BJD_DATA, BJD_SOURCE } from '../../core/efile/bjd-table.js';
+import {
+  emptyBox, hasCaseContent, upsertCase, removeCase, listCases, readBox, BOX_KIND,
+} from '../../core/transfer-case-box.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -32,6 +36,7 @@ const set = (o, path, v) => { const ks = path.split('.'); const last = ks.pop();
 
 // ── 상태: 메모리에만 둔다 ─────────────────────────────────────────────────────
 const blank = () => ({
+  caseId: '',   // 보관함 안의 건 번호 (처음 저장할 때 붙는다)
   filing: { type: 'preliminary', byAgent: '1', eFile: true, filingDate: today(), payDate: '', burdenGift: false, baseReturn: 'preliminary' },
   taxpayer: { name: '', rrn: '', phone: '', email: '', address: '', foreigner: false, nonResident: false },
   agent: { name: '', bizNo: '', mgmtNo: '', birth: '', phone: '' },
@@ -57,6 +62,12 @@ const blank = () => ({
 });
 let S = blank();
 let dirty = false;
+// 신고 건 보관함 — 메모리에만 있다가 「이 건 저장」 때 암호화 파일로 저장된다
+let BOX = emptyBox();
+let boxDirty = false;    // 보관함에서 뺀 건 등, 파일에 아직 반영 안 된 변경
+let boxPw = null;        // 이번에 연 보관함의 암호 (메모리에만, 창을 닫으면 사라짐)
+let boxHandle = null;    // 크롬·엣지: 연 파일에 그대로 덮어쓰기 위한 손잡이
+let boxQuery = '';
 let lastRet = null;
 let lastFileUrl = null;
 let lastFileName = '';
@@ -675,7 +686,7 @@ function renderRecords() {
   const others = list.filter((r) => r.status !== 'planned');
   $('#trRecords').innerHTML = `<div class="tr-sec"><h2>계산 기록 — 신고 예정</h2>
     <p class="tr-note">양도소득세 계산기에서 내려받은 <b>계산 기록 파일</b>을 가져와, 신고할 하나를 <b>신고 예정</b>으로 정하고 「신고서에 채우기」를 누르세요.
-    신고 예정은 한 번에 하나입니다. 기록은 덮어쓰지 않고 모두 남으며, 「암호 걸어 저장」하면 이 파일 안에 함께 저장됩니다.</p>
+    신고 예정은 한 번에 하나입니다. 기록은 덮어쓰지 않고 모두 남으며, 「이 건 저장」하면 보관함 파일 안에 함께 저장됩니다.</p>
     <ul class="chk-list">${planned.length ? planned.map(recordRow).join('') : '<li class="info">신고 예정 기록이 없습니다. 아래 상담 기록에서 고르거나 계산 기록을 가져오세요.</li>'}</ul>
     ${others.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700;color:#1a5276">상담용 · 신고 완료 기록 ${others.length}건</summary><ul class="chk-list">${others.map(recordRow).join('')}</ul></details>` : ''}
     <button type="button" class="btn-sub" id="recImportBtn" style="margin-top:10px">＋ 계산 기록 가져오기</button></div>`;
@@ -728,7 +739,7 @@ function markActiveFiled() {
   renderRecords();
   const b = $('#markFiledBtn');
   if (b) { b.disabled = true; b.textContent = '✔ 신고 완료로 표시했습니다'; }
-  msg('신고 완료로 표시했습니다. 「암호 걸어 저장」으로 기록을 저장해 두세요.');
+  msg('신고 완료로 표시했습니다. 「이 건 저장」으로 보관함에 저장해 두세요.');
 }
 
 // ── 개인지방소득세 (양도소득분) — 위택스 입력표 ──────────────────────────────
@@ -854,28 +865,135 @@ function askPassword(title, twice) {
   });
 }
 
-async function saveEncrypted() {
-  const pw = await askPassword('저장 파일에 걸 암호를 정하세요. 암호를 잊으면 파일을 열 수 없습니다.', true);
-  if (pw === null) return;
-  const text = await encryptState(S, pw);
+// ── 신고 건 보관함 ────────────────────────────────────────────────────────────
+const nowStamp = () => { const d = new Date(); return `${today()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const boxFileName = () => `yangdo-box_${today().replace(/-/g, '')}.yangdo`;
+const fsApi = () => typeof window !== 'undefined' && typeof window.showOpenFilePicker === 'function' && typeof window.showSaveFilePicker === 'function';
+const PICK_TYPES = [{ description: '양도세 신고 보관함', accept: { 'application/json': ['.yangdo'] } }];
+const sanitizers = {
+  sanitizeState: (st) => mergeState(blank(), { ...st, records: [] }),
+  sanitizeRecords: (recs) => mergeState(blank(), { records: Array.isArray(recs) ? recs : [] }).records,
+};
+
+function renderCases() {
+  const el = $('#trCases');
+  if (!el) return;
+  const all = BOX.cases.length;
+  const rows = listCases(BOX, boxQuery);
+  const filedIds = new Set(S.records.filter((r) => r.status === 'filed').map((r) => r.id));
+  const row = (c) => {
+    const cur = c.id === S.caseId;
+    const status = c.recordId && filedIds.has(c.recordId) ? '<span class="case-badge ok">신고 완료</span>' : '<span class="case-badge">작성 중</span>';
+    return `<tr${cur ? ' class="case-cur"' : ''}><td><b>${esc(c.name)}</b>${cur ? ' <span class="case-badge cur">지금 화면</span>' : ''}</td>
+      <td>${esc(c.saleDate || '-')}</td><td>${esc(c.kind)}${c.address ? `<br><span class="tr-note">${esc(c.address)}</span>` : ''}</td>
+      <td>${esc(FILING_TYPES[c.filingType]?.label || '')} ${status}</td><td class="tr-note">${esc(c.savedAt || '-')}</td>
+      <td style="white-space:nowrap"><button type="button" class="btn-sub" data-case-open="${c.id}">열기</button> <button type="button" class="btn-sub btn-danger" data-case-del="${c.id}">빼기</button></td></tr>`;
+  };
+  el.innerHTML = `<div class="tr-sec"><h2>신고 건 보관함 ${all ? `(${all}건)` : ''}</h2>
+    <p class="tr-note">「💾 이 건 저장」을 누르면 지금 화면의 건이 보관함에 들어가고, 보관함 전체가 <b>암호 걸린 파일 하나</b>로 PC에 저장됩니다.
+    다음에 「📂 보관함 열기」로 그 파일을 열면 고객 이름·양도일 목록에서 골라 다시 고치고 신고서·전산매체를 다시 내려받을 수 있습니다.
+    같은 건을 다시 저장하면 새로 늘지 않고 덮어씁니다.</p>
+    ${all ? `<input type="search" id="caseSearch" placeholder="고객 이름·양도일로 찾기" value="${esc(boxQuery)}" style="padding:8px;margin:8px 0;width:260px;max-width:100%">
+    <div style="overflow-x:auto"><table class="case-table"><thead><tr><th>고객</th><th>양도일</th><th>자산</th><th>신고</th><th>저장</th><th></th></tr></thead>
+    <tbody>${rows.length ? rows.map(row).join('') : '<tr><td colspan="6" class="tr-note">찾는 건이 없습니다.</td></tr>'}</tbody></table></div>`
+    : '<p class="tr-note" style="margin-top:6px">아직 보관함이 비어 있습니다. 저장해 둔 보관함 파일이 있으면 「📂 보관함 열기」를 누르세요.</p>'}
+    ${boxDirty ? '<p class="tr-note" style="color:#b03a2e">보관함에서 뺀 건이 있습니다. 「💾 이 건 저장」을 눌러야 파일에 반영됩니다.</p>' : ''}</div>`;
+}
+
+/** 암호 파일 쓰기 — 크롬·엣지는 연 파일에 그대로 덮어쓰고, 안 되면 내려받기 */
+async function writeBoxFile(text) {
+  if (fsApi()) {
+    try {
+      if (!boxHandle) boxHandle = await window.showSaveFilePicker({ suggestedName: boxFileName(), types: PICK_TYPES });
+      const w = await boxHandle.createWritable();
+      await w.write(text); await w.close();
+      return `「${boxHandle.name}」 파일에 저장했습니다`;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return null;   // 사용자가 취소
+      boxHandle = null;                                   // 권한 문제 등 → 내려받기로
+    }
+  }
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = document.createElement('a');
-  a.href = url; a.download = `yangdo-return_${today().replace(/-/g, '')}.yangdo`;
+  a.href = url; a.download = boxFileName();
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
-  dirty = false;
-  msg('암호화 파일로 저장했습니다. (파일 이름에 고객 이름을 넣지 않았습니다 — 필요하면 직접 바꾸세요)');
+  return `「${boxFileName()}」로 내려받았습니다. 원래 보관함 파일을 이 파일로 바꿔 두세요`;
 }
-async function loadEncrypted(file) {
-  const text = await file.text();
-  const pw = await askPassword('저장할 때 정한 암호를 입력하세요.', false);
+
+async function saveCase() {
+  let replaced = false, saved = false;
+  if (hasCaseContent(S)) {
+    const res = upsertCase(BOX, S, { savedAt: nowStamp() });
+    if (!res.ok) { msg(res.reason); return; }
+    BOX = res.box; S.caseId = res.id; replaced = res.replaced; saved = true;
+  } else if (!BOX.cases.length) { msg('고객 이름이나 양도일을 먼저 입력하세요.'); return; }
+  BOX.records = S.records;
+  if (!boxPw) {
+    const pw = await askPassword('보관함 파일에 걸 암호를 정하세요. 직원과 함께 쓸 암호로 정하고, 잊으면 파일을 열 수 없습니다.', true);
+    if (pw === null) return;
+    boxPw = pw;
+  }
+  const text = await encryptState({ kind: BOX_KIND, cases: BOX.cases, records: BOX.records }, boxPw);
+  const where = await writeBoxFile(text);
+  if (where === null) { renderCases(); msg('저장을 취소했습니다.'); return; }
+  dirty = false; boxDirty = false;
+  renderCases();
+  msg(`${saved ? (replaced ? '이 건을 고쳐 저장했고, ' : '새 건으로 보관함에 넣었고, ') : ''}보관함 ${BOX.cases.length}건을 ${where}.`);
+}
+
+async function openBoxText(text, handle) {
+  const pw = await askPassword('보관함 파일의 암호를 입력하세요.', false);
   if (pw === null) return;
-  try {
-    const st = await decryptState(text, pw);
-    S = mergeState(blank(), st);
-    renderForm(); renderRecords(); resetResult(false); dirty = false;
-    msg('불러왔습니다.');
-  } catch { msg('열지 못했습니다. 암호가 틀렸거나 파일이 손상되었습니다.'); }
+  let obj;
+  try { obj = await decryptState(text, pw); } catch { msg('열지 못했습니다. 암호가 틀렸거나 파일이 손상되었습니다.'); return; }
+  const { box, openId } = readBox(obj, sanitizers);
+  BOX = box; boxPw = pw; boxHandle = handle || null; boxDirty = false; boxQuery = '';
+  S = blank(); S.records = box.records;
+  if (openId) openCase(openId, true); else { renderForm(); renderRecords(); resetResult(false); dirty = false; }
+  renderCases();
+  msg(openId ? '예전 방식 저장 파일을 열었습니다. 「이 건 저장」하면 보관함 파일로 바뀝니다.' : `보관함을 열었습니다 (${box.cases.length}건). 목록에서 「열기」를 누르세요.`);
+}
+async function openBox() {
+  if ((dirty || boxDirty) && !window.confirm('저장하지 않은 내용이 있습니다. 다른 보관함을 열까요?')) return;
+  if (fsApi()) {
+    try {
+      const [h] = await window.showOpenFilePicker({ types: PICK_TYPES, multiple: false });
+      await openBoxText(await (await h.getFile()).text(), h);
+    } catch (e) { if (!(e && e.name === 'AbortError')) msg('파일을 열지 못했습니다.'); }
+    return;
+  }
+  $('#loadFile').click();
+}
+
+function openCase(id, quiet) {
+  const c = BOX.cases.find((x) => x.id === id);
+  if (!c) return;
+  if (!quiet && dirty && c.id !== S.caseId && !window.confirm('지금 화면에 저장하지 않은 내용이 있습니다. 다른 건을 열까요?')) return;
+  const records = S.records;
+  S = mergeState(blank(), { ...c.state, records });
+  S.caseId = c.id;
+  addrMsg = { taxpayer: '', asset: '' };
+  resetResult(false); dirty = false;
+  renderForm(); renderRecords(); renderCases();
+  if (!quiet) { msg(`「${S.taxpayer.name || '이름 없음'}」 건을 열었습니다. 고친 뒤 「이 건 저장」을 누르세요.`); $('#trForm').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+}
+function deleteCase(id) {
+  const c = BOX.cases.find((x) => x.id === id);
+  if (!c || !window.confirm(`「${c.state?.taxpayer?.name || '이름 없음'}」 건을 보관함에서 뺄까요? 「이 건 저장」을 눌러야 파일에서도 빠집니다.`)) return;
+  BOX = removeCase(BOX, id);
+  if (S.caseId === id) S.caseId = '';   // 화면 내용은 그대로 두되, 다시 저장하면 새 건이 된다
+  boxDirty = true;
+  renderCases();
+}
+function newCase() {
+  if (dirty && !window.confirm('지금 화면에 저장하지 않은 내용이 있습니다. 새 건을 시작할까요?')) return;
+  const records = S.records;
+  S = blank(); S.records = records;
+  addrMsg = { taxpayer: '', asset: '' };
+  resetResult(false); dirty = false;
+  renderForm(); renderRecords(); renderCases();
+  msg('새 건을 시작합니다. 보관함과 계산 기록은 그대로 있습니다.');
 }
 
 // ── 가상 예시 (실존 인물이 아님 — 주민등록번호는 2월 30일생으로 만들어 실제 번호일 수 없다) ──
@@ -911,6 +1029,7 @@ function fillDemo() {
 function init() {
   renderForm();
   renderRecords();
+  renderCases();
   const form = $('#trForm');
   form.addEventListener('input', onInput);
   form.addEventListener('change', onInput);
@@ -945,18 +1064,30 @@ function init() {
   });
   $('#recFile').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importRecords(fs).catch(() => msg('계산 기록을 읽지 못했습니다.')); });
   $('#demoBtn').addEventListener('click', fillDemo);
-  $('#saveBtn').addEventListener('click', () => { saveEncrypted().catch(() => msg('저장하지 못했습니다.')); });
-  $('#loadBtn').addEventListener('click', () => $('#loadFile').click());
-  $('#loadFile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadEncrypted(f); });
+  $('#saveBtn').addEventListener('click', () => { saveCase().catch(() => msg('저장하지 못했습니다.')); });
+  $('#loadBtn').addEventListener('click', () => { openBox().catch(() => msg('파일을 열지 못했습니다.')); });
+  $('#loadFile').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openBoxText(await f.text(), null).catch(() => msg('파일을 열지 못했습니다.')); });
+  $('#newCaseBtn').addEventListener('click', newCase);
+  $('#trCases').addEventListener('click', (e) => {
+    const t = e.target;
+    if (t.dataset.caseOpen) openCase(t.dataset.caseOpen);
+    else if (t.dataset.caseDel) deleteCase(t.dataset.caseDel);
+  });
+  $('#trCases').addEventListener('input', (e) => {
+    if (e.target.id !== 'caseSearch') return;
+    boxQuery = e.target.value; renderCases();
+    const box = $('#caseSearch'); if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+  });
   $('#clearBtn').addEventListener('click', () => {
-    if (dirty && !window.confirm('입력한 내용을 모두 지울까요?')) return;
+    if ((dirty || boxDirty || BOX.cases.length) && !window.confirm('화면의 입력과 열어 둔 보관함 목록을 모두 지울까요? (PC에 저장한 파일은 그대로 남습니다)')) return;
     S = blank(); dirty = false;
+    BOX = emptyBox(); boxPw = null; boxHandle = null; boxDirty = false; boxQuery = '';
     resetResult(false);
-    renderForm(); renderRecords();
+    renderForm(); renderRecords(); renderCases();
     msg('모두 지웠습니다.');
   });
   // 저장하지 않은 입력이 있으면 창을 닫기 전에 한 번 묻는다
-  window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (dirty || boxDirty) { e.preventDefault(); e.returnValue = ''; } });
   // 시험·점검용: 주민등록번호 점검 함수만 내보낸다 (입력값은 내보내지 않는다)
   window.TR_SELFTEST = { checkRrn };
 }
