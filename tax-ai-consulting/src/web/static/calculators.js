@@ -38,7 +38,8 @@ const int = (name, label, def) => ({ name, label, type: 'int', default: def });
 const sel = (name, label, options, def) => ({ name, label, type: 'select', options, default: def });
 const date = (name, label, def) => ({ name, label, type: 'date', default: def });
 /** 입력 묶음 제목 (값 없음) */
-const section = (label, note = '') => ({ type: 'section', label, note });
+/** 입력 묶음 제목. optional 이면 처음에는 접혀 있다 (제목을 누르면 펼쳐짐) */
+const section = (label, note = '', opt = {}) => ({ type: 'section', label, note, optional: !!opt.optional });
 /** 조건부 표시: showIf(v) 가 false 면 그 입력을 숨긴다 */
 const when = (showIf, ...fields) => fields.map((f) => ({ ...f, showIf }));
 
@@ -141,7 +142,7 @@ const CALCULATORS = [
         sel('isAdj', '양도 당시 조정대상지역 (다주택 중과)', [{ value: 1, label: '조정지역' }, { value: 0, label: '비조정지역' }], 1),
       ),
       ...when((v) => v.assetType !== '분양권' && v.unregistered !== 1,
-        section('⑤ 조특법 감면', '해당하면 고르세요. 요건·감면율·감면종합한도(§133)·농어촌특별세를 법령대로 계산합니다.'),
+        section('⑤ 조특법 감면', '해당하면 고르세요. 요건·감면율·감면종합한도(§133)·농어촌특별세를 법령대로 계산합니다.', { optional: true }),
         sel('ctaKind', '감면 종류', [
           { value: '', label: '해당 없음' },
           ...Object.entries(CTA_REDUCTIONS).map(([k, c]) => ({ value: k, label: `${c.label} (${c.art}) — ${c.assets.filter((a) => a !== '비사업토지').join('·')}` })),
@@ -693,7 +694,9 @@ const activeCalc = () => CALCULATORS.find((c) => c.id === activeId);
 
 function fieldHtml(f) {
   if (f.type === 'section') {
-    return `<div class="fld form-sec" data-sec><h4>${f.label}</h4>${f.note ? `<p>${f.note}</p>` : ''}</div>`;
+    return `<div class="fld form-sec" data-sec><button type="button" class="sec-toggle" aria-expanded="${f.optional ? 'false' : 'true'}">`
+      + `<h4>${f.label}${f.optional ? ' <span class="sec-opt">선택</span>' : ''}</h4><span class="sec-caret" aria-hidden="true"></span></button>`
+      + `${f.note ? `<p>${f.note}</p>` : ''}</div>`;
   }
   let input;
   if (f.type === 'select') {
@@ -717,15 +720,39 @@ function refreshForm() {
   const v = collect();
   const els = document.querySelectorAll('#fields .fld');
   calc.fields.forEach((f, i) => { if (els[i]) els[i].hidden = f.showIf ? !f.showIf(v) : false; });
+  // 묶음 안의 입력이 모두 숨겨지면 묶음(제목 포함)도 숨긴다
+  document.querySelectorAll('#fields .form-group').forEach((g) => {
+    g.hidden = [...g.querySelectorAll(':scope > .fld:not(.form-sec)')].every((el) => el.hidden) || !!g.querySelector(':scope > .form-sec')?.hidden;
+  });
   const live = $('liveHint');
   if (live) { live.innerHTML = calc.live ? calc.live(v) : ''; live.hidden = !calc.live; }
 }
 
 function renderForm() {
   const calc = activeCalc();
-  $('fields').innerHTML =
-    `<p class="page-intro" style="margin-top:0">${calc.intro}</p>` + calc.fields.map(fieldHtml).join('')
-    + '<div id="liveHint" class="live-hint" hidden></div>';
+  // 소개 글: 첫 문장만 보이고 나머지는 「자세히」로 접는다
+  const intro = String(calc.intro || '');
+  const cut = intro.search(/(다\.|요\.)\s/);
+  const introHtml = cut > 0 && cut + 3 < intro.length - 10
+    ? `<div class="calc-intro"><p>${intro.slice(0, cut + 2)}</p><details><summary>자세히</summary><p>${intro.slice(cut + 3)}</p></details></div>`
+    : `<div class="calc-intro"><p>${intro}</p></div>`;
+  // 입력 칸을 제목(section)별 묶음으로 감싼다. 칸 순서는 그대로라 refreshForm 의 순번 대응이 유지된다
+  let html = '', open = false;
+  calc.fields.forEach((f) => {
+    if (f.type === 'section') {
+      if (open) html += '</div>';
+      html += `<div class="form-group${f.optional ? ' collapsed' : ''}">`;
+      open = true;
+    }
+    html += fieldHtml(f);
+  });
+  if (open) html += '</div>';
+  $('fields').innerHTML = introHtml + html + '<div id="liveHint" class="live-hint" hidden></div>';
+  document.querySelectorAll('#fields .sec-toggle').forEach((b) => b.addEventListener('click', () => {
+    const g = b.closest('.form-group');
+    const collapsed = g.classList.toggle('collapsed');
+    b.setAttribute('aria-expanded', String(!collapsed));
+  }));
   document.querySelectorAll('#fields [data-kind="money"]').forEach((inp) => {
     const hint = inp.nextElementSibling?.classList?.contains('money-hint') ? inp.nextElementSibling : null;
     const update = () => {
