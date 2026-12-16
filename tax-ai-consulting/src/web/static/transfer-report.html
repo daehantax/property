@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!--
   개인정보 보호 설계 (이 페이지는 매도자 주민등록번호를 다룬다)
-  1) 모든 계산·파일 생성은 이 브라우저 안에서만 한다. 서버로 보내는 코드가 없다.
-  2) 아래 보안정책(CSP)으로 브라우저가 외부 통신을 아예 못 하게 막는다 (connect-src 'none').
-     스크립트는 이 사이트의 파일만 실행된다 — 외부 스크립트·분석 도구가 끼어들 수 없다.
+  1) 모든 계산·파일 생성은 이 브라우저 안에서만 한다. 밖으로 보내는 것은 사용자가 「구글 드라이브 연결」 후 저장하는 보관함 파일뿐이다 (drive-box.js).
+  2) 아래 보안정책(CSP)으로 외부 통신은 구글 로그인·드라이브·폴더 고르기 창(Picker)으로만 제한한다 (보관함 드라이브 저장용, 2026-12-16).
+     스크립트는 이 사이트 파일과 구글 로그인·Picker 스크립트만 실행된다 — 분석 도구 등 다른 외부 스크립트는 끼어들 수 없다.
   3) 입력값은 브라우저 저장소(localStorage·쿠키)에 남기지 않는다. 탭을 닫으면 사라진다.
   4) 주소(URL)에 입력값을 싣지 않는다. 다른 사이트로 이동할 때 출처도 보내지 않는다 (no-referrer).
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style https://www.gstatic.com; img-src 'self' data: https://*.gstatic.com https://*.googleusercontent.com; font-src 'self'; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src https://accounts.google.com/gsi/ https://docs.google.com; worker-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>양도소득세 신고서 · 전자신고 파일 만들기</title>
@@ -52,6 +52,12 @@
   .case-badge { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 9px; background: #eef1f4; color: #5f7180; }
   .case-badge.ok { background: #e3f4e8; color: #1e7b3c; }
   .case-badge.cur { background: #1a5276; color: #fff; }
+  @media (max-width: 600px) {
+    .case-table .c-hide { display: none; }
+    .case-table th, .case-table td { padding: 6px 4px; font-size: 13px; }
+    .tr-tools button { flex: 1 1 calc(50% - 8px); }
+    .tr-tools span#toolMsg { flex-basis: 100%; }
+  }
   .req { color: #c0392b; font-weight: 700; margin-left: 2px; }
   .addr-fill { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 4px; }
   .addr-msg { flex-basis: 100%; } .addr-msg.ok { color: #1e7e45; } .addr-msg.ng { color: #b03a2e; }
@@ -136,6 +142,7 @@
       <button type="button" class="btn-sub" id="demoBtn">가상 예시 채우기</button>
       <button type="button" class="btn-primary" id="saveBtn" style="padding:8px 16px">💾 이 건 저장</button>
       <button type="button" class="btn-sub" id="loadBtn">📂 보관함 열기</button>
+      <button type="button" class="btn-sub" id="driveBtn">☁ 구글 드라이브 연결</button>
       <button type="button" class="btn-sub" id="newCaseBtn">＋ 새 건</button>
       <input type="file" id="loadFile" accept=".yangdo,application/json" hidden>
       <button type="button" class="btn-sub btn-danger" id="clearBtn">모두 지우기</button>

@@ -8,6 +8,8 @@
  *  - 저장은 사용자가 정한 암호로 암호화한 파일(AES-GCM)로만 한다.
  *    단, 여러 신고 건을 모으는 「보관함」 파일은 석제 님 요청(2026-12-16)으로 암호 없이(주민번호 포함) PC에 저장한다
  *    (core/transfer-case-box.js). 주민번호는 화면에 가리지 않고 보인다. 예전 암호 파일도 열 수 있다.
+ *  - 보관함은 구글 드라이브에도 저장한다 (PC·핸드폰 어디서나). 밖으로 연결하는 코드는 drive-box.js 한 곳뿐이고,
+ *    연결 대상은 구글 로그인 창과 드라이브 API 두 곳으로만 정해져 있다.
  */
 
 import {
@@ -27,6 +29,8 @@ import { BJD_DATA, BJD_SOURCE } from '../../core/efile/bjd-table.js';
 import {
   emptyBox, hasCaseContent, upsertCase, removeCase, listCases, readBox, boxToText, BOX_KIND,
 } from '../../core/transfer-case-box.js';
+import { createDriveClient, changedSinceOpen, loadGsi, requestDriveToken, pickFolder, DRIVE_FILE_NAME } from './drive-box.js';
+import { GOOGLE_CLIENT_ID, GOOGLE_API_KEY, GOOGLE_APP_ID } from './drive-config.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -68,6 +72,11 @@ let BOX = emptyBox();
 let boxDirty = false;    // 보관함에서 뺀 건 등, 파일에 아직 반영 안 된 변경
 let boxHandle = null;    // 크롬·엣지: 연 파일에 그대로 덮어쓰기 위한 손잡이
 let boxQuery = '';
+// 구글 드라이브 — 토큰과 연 파일 정보는 메모리에만
+let driveTok = null;     // { token, expiresAt }
+let driveFile = null;    // { id, name, version } 지금 연 드라이브 보관함
+const driveOn = () => Boolean(driveTok && driveTok.expiresAt > Date.now());
+const drive = createDriveClient({ getToken: () => (driveOn() ? driveTok.token : null) });
 let lastRet = null;
 let lastFileUrl = null;
 let lastFileName = '';
@@ -885,8 +894,8 @@ function renderCases() {
     const cur = c.id === S.caseId;
     const status = c.recordId && filedIds.has(c.recordId) ? '<span class="case-badge ok">신고 완료</span>' : '<span class="case-badge">작성 중</span>';
     return `<tr${cur ? ' class="case-cur"' : ''}><td><b>${esc(c.name)}</b>${cur ? ' <span class="case-badge cur">지금 화면</span>' : ''}</td>
-      <td>${esc(c.rrn ? formatRrn(c.rrn) : '-')}</td><td>${esc(c.saleDate || '-')}</td><td>${esc(c.kind)}${c.address ? `<br><span class="tr-note">${esc(c.address)}</span>` : ''}</td>
-      <td>${esc(FILING_TYPES[c.filingType]?.label || '')} ${status}</td><td class="tr-note">${esc(c.savedAt || '-')}</td>
+      <td>${esc(c.rrn ? formatRrn(c.rrn) : '-')}</td><td>${esc(c.saleDate || '-')}</td><td class="c-hide">${esc(c.kind)}${c.address ? `<br><span class="tr-note">${esc(c.address)}</span>` : ''}</td>
+      <td>${esc(FILING_TYPES[c.filingType]?.label || '')} ${status}</td><td class="tr-note c-hide">${esc(c.savedAt || '-')}</td>
       <td style="white-space:nowrap"><button type="button" class="btn-sub" data-case-open="${c.id}">열기</button> <button type="button" class="btn-sub btn-danger" data-case-del="${c.id}">빼기</button></td></tr>`;
   };
   el.innerHTML = `<div class="tr-sec"><h2>신고 건 보관함 ${all ? `(${all}건)` : ''}</h2>
@@ -895,10 +904,12 @@ function renderCases() {
     같은 건을 다시 저장하면 새로 늘지 않고 덮어씁니다.</p>
     <p class="tr-note" style="color:#b03a2e">⚠ 보관함 파일에는 주민번호가 암호 없이 그대로 들어 있습니다. 공유 폴더 등 다른 사람이 볼 수 있는 곳에 두지 마세요.</p>
     ${all ? `<input type="search" id="caseSearch" placeholder="고객 이름·양도일로 찾기" value="${esc(boxQuery)}" style="padding:8px;margin:8px 0;width:260px;max-width:100%">
-    <div style="overflow-x:auto"><table class="case-table"><thead><tr><th>고객</th><th>주민번호</th><th>양도일</th><th>자산</th><th>신고</th><th>저장</th><th></th></tr></thead>
+    <div style="overflow-x:auto"><table class="case-table"><thead><tr><th>고객</th><th>주민번호</th><th>양도일</th><th class="c-hide">자산</th><th>신고</th><th class="c-hide">저장</th><th></th></tr></thead>
     <tbody>${rows.length ? rows.map(row).join('') : '<tr><td colspan="7" class="tr-note">찾는 건이 없습니다.</td></tr>'}</tbody></table></div>`
     : '<p class="tr-note" style="margin-top:6px">아직 보관함이 비어 있습니다. 저장해 둔 보관함 파일이 있으면 「📂 보관함 열기」를 누르세요.</p>'}
-    ${boxDirty ? '<p class="tr-note" style="color:#b03a2e">보관함에서 뺀 건이 있습니다. 「💾 이 건 저장」을 눌러야 파일에 반영됩니다.</p>' : ''}</div>`;
+    ${boxDirty ? '<p class="tr-note" style="color:#b03a2e">보관함에서 뺀 건이 있습니다. 「💾 이 건 저장」을 눌러야 파일에 반영됩니다.</p>' : ''}
+    <p class="tr-note" style="margin-top:8px">${driveOn() ? `☁ 구글 드라이브에 연결됨${driveFile ? ` · 「${esc(driveFile.name)}」` : ''} — 저장·열기는 드라이브로 합니다.` : '☁ 구글 드라이브에 연결하지 않으면 저장·열기는 이 PC 파일로 합니다.'}
+    <span style="white-space:nowrap">PC 파일로: <button type="button" class="btn-sub" data-local="open">열기</button> <button type="button" class="btn-sub" data-local="save">내려받기</button></span></p></div>`;
 }
 
 /** 암호 파일 쓰기 — 크롬·엣지는 연 파일에 그대로 덮어쓰고, 안 되면 내려받기 */
@@ -922,7 +933,7 @@ async function writeBoxFile(text) {
   return `「${boxFileName()}」로 내려받았습니다. 원래 보관함 파일을 이 파일로 바꿔 두세요`;
 }
 
-async function saveCase() {
+async function saveCase(forceLocal = false) {
   let replaced = false, saved = false;
   if (hasCaseContent(S)) {
     const res = upsertCase(BOX, S, { savedAt: nowStamp() });
@@ -931,14 +942,14 @@ async function saveCase() {
   } else if (!BOX.cases.length) { msg('고객 이름이나 양도일을 먼저 입력하세요.'); return; }
   BOX.records = S.records;
   const text = boxToText(BOX, nowStamp());
-  const where = await writeBoxFile(text);
+  const where = (driveOn() && !forceLocal) ? await writeDrive(text) : await writeBoxFile(text);
   if (where === null) { renderCases(); msg('저장을 취소했습니다.'); return; }
   dirty = false; boxDirty = false;
   renderCases();
   msg(`${saved ? (replaced ? '이 건을 고쳐 저장했고, ' : '새 건으로 보관함에 넣었고, ') : ''}보관함 ${BOX.cases.length}건을 ${where}.`);
 }
 
-async function openBoxText(text, handle) {
+async function openBoxText(text, handle, fromDrive = null) {
   let obj;
   try { obj = JSON.parse(text); } catch { msg('보관함 파일이 아닙니다.'); return; }
   let legacy = false;
@@ -952,13 +963,16 @@ async function openBoxText(text, handle) {
   try { res = readBox(obj, sanitizers); } catch { msg('보관함 파일이 아닙니다.'); return; }
   const { box, openId } = res;
   BOX = box; boxHandle = legacy ? null : (handle || null); boxDirty = legacy; boxQuery = '';
+  driveFile = fromDrive;
   S = blank(); S.records = box.records;
   if (openId) openCase(openId, true); else { renderForm(); renderRecords(); resetResult(false); dirty = false; }
   renderCases();
   msg(openId ? '예전 방식 저장 파일을 열었습니다. 「이 건 저장」하면 새 보관함 파일(암호 없음)로 저장됩니다.' : `보관함을 열었습니다 (${box.cases.length}건). 목록에서 「열기」를 누르세요.`);
 }
-async function openBox() {
+async function openBox(forceLocal = false) {
   if ((dirty || boxDirty) && !window.confirm('저장하지 않은 내용이 있습니다. 다른 보관함을 열까요?')) return;
+  if (!forceLocal && driveOn()) { await openDrive(); return; }
+  if (!forceLocal && GOOGLE_CLIENT_ID && !driveOn()) { msg('구글 드라이브 보관함을 열려면 먼저 「☁ 구글 드라이브 연결」을 누르세요. (PC 파일은 아래 「PC 파일로: 열기」)'); return; }
   if (fsApi()) {
     try {
       const [h] = await window.showOpenFilePicker({ types: PICK_TYPES, multiple: false });
@@ -967,6 +981,65 @@ async function openBox() {
     return;
   }
   $('#loadFile').click();
+}
+
+// ── 구글 드라이브 저장·열기 ───────────────────────────────────────────────────
+function driveErr(e) {
+  if (e?.code === 'EXPIRED' || e?.code === 'NO_TOKEN') driveTok = null;
+  renderCases(); renderDriveBtn();
+  msg(e?.message || '구글 드라이브 작업이 실패했습니다.');
+}
+/** 드라이브에 저장 — 연 파일이 있으면 덮어쓰고, 없으면 새로 만든다 */
+async function writeDrive(text) {
+  try {
+    if (!driveFile) {
+      const files = await drive.list();
+      if (files.length) { msg(`드라이브에 보관함 「${files[0].name}」이 이미 있습니다. 먼저 「📂 보관함 열기」로 연 다음 저장하세요(두 파일로 갈라지지 않게).`); return null; }
+      // 처음 한 번: 보관함을 둘 폴더(예: 이석제)를 고른다. 설정이 없으면 내 드라이브 맨 위에 만든다
+      let folder = null;
+      if (GOOGLE_API_KEY && GOOGLE_APP_ID) {
+        msg('보관함 파일을 둘 드라이브 폴더를 고르세요 (예: 이석제).');
+        folder = await pickFolder({ token: driveTok.token, apiKey: GOOGLE_API_KEY, appId: GOOGLE_APP_ID });
+        if (!folder) return null;
+      }
+      driveFile = await drive.create(text, DRIVE_FILE_NAME, folder?.id || '');
+      return `구글 드라이브${folder ? ` 「${folder.name}」 폴더` : ''}에 「${driveFile.name}」을 새로 만들어 저장했습니다`;
+    }
+    const cur = await drive.meta(driveFile.id);
+    if (changedSinceOpen(driveFile.version, cur.version)
+      && !window.confirm('이 보관함을 연 뒤에 다른 곳(핸드폰·다른 PC)에서 저장한 내용이 있습니다.\n그대로 덮어쓰면 그쪽에서 저장한 내용이 사라집니다. 덮어쓸까요?\n(취소하고 「📂 보관함 열기」로 다시 열면 최신 내용을 볼 수 있습니다)')) return null;
+    driveFile = await drive.update(driveFile.id, text);
+    return `구글 드라이브 「${driveFile.name}」에 저장했습니다`;
+  } catch (e) { driveErr(e); return null; }
+}
+async function openDrive() {
+  try {
+    const files = await drive.list();
+    if (!files.length) { msg('드라이브에 아직 보관함이 없습니다. 건을 입력하고 「💾 이 건 저장」을 누르면 만들어집니다.'); return; }
+    let f = files[0];
+    if (files.length > 1) {
+      const pick = window.prompt(`드라이브 보관함이 ${files.length}개 있습니다. 열 번호를 적으세요.\n${files.map((x, i) => `${i + 1}. ${x.name} (${String(x.modifiedTime || '').slice(0, 16).replace('T', ' ')})`).join('\n')}`, '1');
+      if (pick === null) return;
+      f = files[Math.max(0, Math.min(files.length - 1, (parseInt(pick, 10) || 1) - 1))];
+    }
+    await openBoxText(await drive.read(f.id), null, { id: f.id, name: f.name, version: f.version });
+  } catch (e) { driveErr(e); }
+}
+function renderDriveBtn() {
+  const b = $('#driveBtn');
+  if (!b) return;
+  if (!GOOGLE_CLIENT_ID) { b.disabled = true; b.title = '구글 클라우드 콘솔의 클라이언트 ID를 넣어야 쓸 수 있습니다'; b.textContent = '☁ 구글 드라이브 (설정 전)'; return; }
+  b.disabled = false; b.title = '';
+  b.textContent = driveOn() ? '☁ 드라이브 연결됨' : '☁ 구글 드라이브 연결';
+}
+/** 버튼 클릭 안에서 바로 로그인 창을 띄운다 (핸드폰 팝업 차단 방지) */
+function connectDrive() {
+  if (!GOOGLE_CLIENT_ID) return;
+  requestDriveToken(GOOGLE_CLIENT_ID, (t) => {
+    driveTok = t;
+    renderDriveBtn(); renderCases();
+    msg('구글 드라이브에 연결했습니다. 「📂 보관함 열기」로 드라이브 보관함을 여세요(처음이면 「💾 이 건 저장」으로 만들어집니다).');
+  }, (m) => msg(m));
 }
 
 function openCase(id, quiet) {
@@ -1067,9 +1140,14 @@ function init() {
   $('#loadBtn').addEventListener('click', () => { openBox().catch(() => msg('파일을 열지 못했습니다.')); });
   $('#loadFile').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openBoxText(await f.text(), null).catch(() => msg('파일을 열지 못했습니다.')); });
   $('#newCaseBtn').addEventListener('click', newCase);
+  $('#driveBtn').addEventListener('click', connectDrive);
+  renderDriveBtn();
+  if (GOOGLE_CLIENT_ID) loadGsi().catch(() => msg('구글 로그인 창을 불러오지 못했습니다. 인터넷 연결을 확인하세요.'));
   $('#trCases').addEventListener('click', (e) => {
     const t = e.target;
-    if (t.dataset.caseOpen) openCase(t.dataset.caseOpen);
+    if (t.dataset.local === 'open') openBox(true).catch(() => msg('파일을 열지 못했습니다.'));
+    else if (t.dataset.local === 'save') saveCase(true).catch(() => msg('저장하지 못했습니다.'));
+    else if (t.dataset.caseOpen) openCase(t.dataset.caseOpen);
     else if (t.dataset.caseDel) deleteCase(t.dataset.caseDel);
   });
   $('#trCases').addEventListener('input', (e) => {
@@ -1080,7 +1158,7 @@ function init() {
   $('#clearBtn').addEventListener('click', () => {
     if ((dirty || boxDirty || BOX.cases.length) && !window.confirm('화면의 입력과 열어 둔 보관함 목록을 모두 지울까요? (PC에 저장한 파일은 그대로 남습니다)')) return;
     S = blank(); dirty = false;
-    BOX = emptyBox(); boxHandle = null; boxDirty = false; boxQuery = '';
+    BOX = emptyBox(); boxHandle = null; driveFile = null; boxDirty = false; boxQuery = '';
     resetResult(false);
     renderForm(); renderRecords(); renderCases();
     msg('모두 지웠습니다.');

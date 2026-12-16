@@ -62,7 +62,7 @@ for (const p of PAGES) fs.copyFileSync(path.join(staticDir, p.html), path.join(d
 for (const h of HTML_ONLY) fs.copyFileSync(path.join(staticDir, h), path.join(dist, h));
 for (const a of ASSETS) fs.copyFileSync(path.join(staticDir, a), path.join(dist, a));
 
-// 개인정보를 다루는 페이지(transfer-report.html)는 외부 서버에 아무것도 요청하지 않는다.
+// 개인정보를 다루는 페이지(transfer-report.html)는 구글 로그인·드라이브(보관함 저장) 말고는 외부에 요청하지 않는다.
 // 공통 styles.css 의 외부 글꼴(@import) 줄만 뺀 사본을 만들어 그 페이지가 쓴다.
 fs.writeFileSync(path.join(dist, 'styles-local.css'),
   fs.readFileSync(path.join(staticDir, 'styles.css'), 'utf8').replace(/^@import\s+url\([^)]*\);?\s*$/gm, ''));
