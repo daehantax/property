@@ -460,3 +460,12 @@ export function describeTransferEfile(bytes) {
   }
   return text;
 }
+
+/** 신고서 ④의 양도·취득 원인 → 전자신고 등기원인(·등기목적) 코드. 신고서 화면이 ④를 고르면 ⑨를 맞춰 채운다 */
+const SALE_CAUSE_REG = { 매매: '0055', 수용: '0183', 협의매수: '0020', 교환: '0028', 공매: '0021', 경매: '0336', 부담부증여: '0155', 기타: '9999' };
+const ACQ_CAUSE_REG = { 매매: '0055', 상속: '0090', 증여: '0155', 분양: '0055', 경매: '0336', 교환: '0028', 기타: '9999' };
+export function regCauseFor(side, cause) {
+  if (side === 'acq' && cause === '신축') return { purpose: 'A1ZZAZ', cause: '' };
+  const code = (side === 'sale' ? SALE_CAUSE_REG : ACQ_CAUSE_REG)[cause];
+  return code ? { purpose: 'A1ZZCZ', cause: code } : null;
+}

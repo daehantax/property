@@ -96,6 +96,10 @@
   .ef-pre { background: #1d2733; color: #d7e3ee; padding: 12px 14px; border-radius: 10px; font-size: 12.5px; line-height: 1.6;
     overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
   [hidden] { display: none !important; }
+  /* 양도소득세 계산기 탭 안에 붙었을 때 — 상단 메뉴·소개는 계산기 화면에 이미 있다 */
+  body.tr-embed { background: transparent; }
+  body.tr-embed > .topnav, body.tr-embed .page-intro { display: none !important; }
+  body.tr-embed .container { padding-top: 0; max-width: none; }
   @media (max-width: 900px) { .tr-row.buyer, .tr-row.exp { grid-template-columns: 1fr 1fr; } }
   @media screen { .sheet { overflow-x: auto; } }
   @media screen and (max-width: 640px) { .sheet { padding: 12px 10px; } .sheet th { white-space: normal; } .sheet table { font-size: 12px; } }

@@ -37,6 +37,14 @@ describe('양도세 신고서 — 인적사항이 밖으로 나가지 않는 설
     const banned = /localStorage|sessionStorage|indexedDB|document\.cookie|history\.(push|replace)State|location\.(hash|search|href)\s*=/;
     for (const f of FILES) expect(code(f), f).not.toMatch(banned);
   });
+  it('계산기 탭과 주고받는 메시지는 같은 사이트·부모 창으로만 (다른 사이트로 보내지 않는다)', () => {
+    const src = code('src/web/static/transfer-report.js');
+    const posts = [...src.matchAll(/postMessage\(([^;]+)\);/g)].map((m) => m[1]);
+    expect(posts.length).toBeGreaterThan(0);
+    for (const p of posts) expect(p).toMatch(/,\s*location\.origin\)?$/);
+    expect(src).toMatch(/e\.origin !== location\.origin \|\| e\.source !== window\.parent/);
+    expect(src).not.toMatch(/postMessage\([^)]*['"]\*['"]/);
+  });
   it('콘솔에 찍지 않는다', () => {
     for (const f of FILES) expect(code(f), f).not.toMatch(/console\.(log|info|debug|warn|error)/);
   });

@@ -17,11 +17,11 @@ import {
   FILING_TYPES, ASSET_KINDS, ACQ_TYPES, SCH3_ITEMS, EVIDENCE_CODES, LTD_CODES,
 } from '../../core/transfer-return.js';
 import {
-  buildTransferEfile, describeTransferEfile, REG_PURPOSES, REG_CAUSES, BUYER_RELATIONS, REFUND_BANKS,
+  buildTransferEfile, describeTransferEfile, REG_PURPOSES, REG_CAUSES, BUYER_RELATIONS, REFUND_BANKS, regCauseFor,
 } from '../../core/efile/transfer-efile.js';
 import {
   RECORD_STATUS, parseRecordFile, addRecords, setRecordStatus, markFiled, sortRecords, sanitizeRecord,
-  recordToReturnPatch, localTaxSheet,
+  applyRecordToReturn, localTaxSheet,
 } from '../../core/transfer-record.js';
 import { efileMissing, isEfileRequired } from '../../core/efile/efile-required.js';
 import { ctaOptionsFor } from '../../core/cta-reductions.js';
@@ -308,13 +308,15 @@ function buyersHtml() {
     <button type="button" class="btn-sub" id="addBuyer" style="margin-top:10px">＋ 양수인 추가</button>`;
 }
 
+const SHADE = '음영 칸 — 적지 않음';
+const SHADE_TIP = '이 항목(매입가액·취득세·등록면허세 등)은 신고서 서식에서 사업자번호·지급일·증빙 칸이 음영이라 입력하지 않습니다. 지급금액(과 상호, 선택)만 적으세요.';
 function sch3Html() {
   const actual = S.amounts.acqType === 'actual';
   const items = SCH3_ITEMS.map((it) => `<option value="${it.key}">${it.code} ${esc(it.label)}</option>`).join('');
   return `<div style="margin-top:14px">
     <b style="font-size:14.5px;color:#123a54">부표 3 — 취득가액 및 필요경비 명세</b>
     <p class="tr-note">${actual
-      ? '실지거래가액이면 여기 적은 금액이 취득가액(111~141)과 기타 필요경비(260~291)가 됩니다. 법무사비용·중개수수료·자본적 지출처럼 <b>거래상대방을 적는 항목</b>은 상호·사업자번호·지급일·증빙을 함께 적습니다. 증빙이 있는 금액만 넣으세요.'
+      ? '실지거래가액이면 여기 적은 금액이 취득가액(111~141)과 기타 필요경비(260~291)가 됩니다. 법무사비용·중개수수료·자본적 지출처럼 <b>거래상대방을 적는 항목</b>은 상호·사업자번호·지급일·증빙을 함께 적습니다. 매입가액·취득세처럼 서식에서 음영인 항목은 사업자번호·지급일·증빙 칸이 잠겨 있으니(「음영 칸」 표시) 금액만 적으면 됩니다. 증빙이 있는 금액만 넣으세요.'
       : '환산취득가액·매매사례가액·감정가액이면 필요경비는 <b>개산공제(취득 당시 기준시가의 3%)</b>로 계산하므로 아래 금액은 쓰지 않습니다. 다만 환산취득가액은 자본적 지출·양도비 합계가 더 크면 그 금액을 씁니다.'}</p>
     <div id="sch3">${S.amounts.sch3.map((r, i) => {
     const it = SCH3_ITEMS.find((x) => x.key === r.key) || SCH3_ITEMS[0];
@@ -323,9 +325,9 @@ function sch3Html() {
         <div><label>항목 (구분코드)</label><select data-p="amounts.sch3.${i}.key" data-t="select" data-rerender="1">${items.replace(`value="${it.key}"`, `value="${it.key}" selected`)}</select></div>
         <div><label>지급금액</label><input type="text" data-p="amounts.sch3.${i}.amount" data-t="money" value="${esc(moneyText(r.amount))}" inputmode="numeric" ${SAFE}></div>
         <div><label>거래상대방 상호${need ? (actual ? STAR : '') : ' (선택)'}</label><input type="text" data-p="amounts.sch3.${i}.vendor" data-t="text" value="${esc(r.vendor || '')}" ${SAFE}></div>
-        <div><label>사업자등록번호</label><input type="text" data-p="amounts.sch3.${i}.bizNo" data-t="text" value="${esc(r.bizNo || '')}" inputmode="numeric" ${need ? '' : 'disabled'} ${SAFE}></div>
-        <div><label>지급일</label><input type="date" data-p="amounts.sch3.${i}.payDate" data-t="date" value="${esc(r.payDate || '')}" ${need ? '' : 'disabled'}></div>
-        <div><label>증빙종류${need && actual ? STAR : ''}</label><select data-p="amounts.sch3.${i}.evidence" data-t="select" ${need ? '' : 'disabled'}><option value="">선택</option>${opt(EVIDENCE_CODES).map((o) => `<option value="${o.value}"${String(r.evidence) === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>
+        <div><label>사업자등록번호</label><input type="text" data-p="amounts.sch3.${i}.bizNo" data-t="text" value="${esc(need ? (r.bizNo || '') : '')}" inputmode="numeric" ${need ? '' : `disabled placeholder="${SHADE}" title="${SHADE_TIP}"`} ${SAFE}></div>
+        <div><label>지급일</label><input type="date" data-p="amounts.sch3.${i}.payDate" data-t="date" value="${esc(need ? (r.payDate || '') : '')}" ${need ? '' : `disabled title="${SHADE_TIP}"`}></div>
+        <div><label>증빙종류${need && actual ? STAR : ''}</label><select data-p="amounts.sch3.${i}.evidence" data-t="select" ${need ? '' : `disabled title="${SHADE_TIP}"`}><option value="">${need ? '선택' : SHADE}</option>${opt(EVIDENCE_CODES).map((o) => `<option value="${o.value}"${String(r.evidence) === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>
         <button type="button" class="btn-del" data-del-exp="${i}">삭제</button>
       </div>`;
   }).join('')}</div>
@@ -381,7 +383,8 @@ function renderForm() {
 /** 화면 구성이 달라지는 칸 (값이 바뀌면 입력 화면을 다시 그린다) */
 const RERENDER = new Set(['filing.type', 'filing.byAgent', 'asset.kind', 'amounts.acqType',
   'amounts.redev.memberType', 'amounts.redev.settle', 'amounts.redev.houseStatus', 'house.isWvr', 'house.isAdj', 'house.ownCount',
-  'house.landtradeApply', 'adjust.reductionTax', 'adjust.senior.apply', 'adjust.senior.age', 'adjust.cta.kind', 'asset.saleDate', 'efile.acqReg.purpose']);
+  'house.landtradeApply', 'adjust.reductionTax', 'adjust.senior.apply', 'adjust.senior.age', 'adjust.cta.kind', 'asset.saleDate', 'efile.acqReg.purpose',
+  'asset.saleCause', 'asset.acquireCause']);
 
 function onInput(e) {
   const el = e.target;
@@ -395,6 +398,12 @@ function onInput(e) {
     if (e.type === 'input') { const pos = el.value.length - el.selectionStart; el.value = moneyText(v); const np = Math.max(el.value.length - pos, 0); el.setSelectionRange(np, np); }
   } else v = el.value;
   set(S, p, v);
+  // ④ 양도·취득 원인을 고르면 ⑨ 전자신고 등기원인도 같은 뜻의 코드로 맞춘다 (따로 고치면 둘이 어긋나 파일이 틀린다)
+  if (p === 'asset.saleCause' || p === 'asset.acquireCause') {
+    const side = p === 'asset.saleCause' ? 'sale' : 'acq';
+    const reg = regCauseFor(side, v);
+    if (reg) Object.assign(side === 'sale' ? S.efile.saleReg : S.efile.acqReg, reg);
+  }
   dirty = true;
   resetResult(true);
   if (e.type === 'change' && (p === 'taxpayer.address' || p === 'asset.address')) {
@@ -779,11 +788,7 @@ function changeRecord(id, status) {
 function fillFromRecord(id) {
   const rec = S.records.find((r) => r.id === id);
   if (!rec || rec.status !== 'planned') return;
-  const patch = recordToReturnPatch(rec);
-  Object.assign(S.asset, patch.asset);
-  Object.assign(S.amounts, patch.amounts);
-  if (patch.house) Object.assign(S.house, patch.house);
-  S.activeRecordId = id;
+  applyRecordToReturn(S, rec, blank());
   dirty = true;
   resetResult(true);
   renderForm(); renderRecords();
@@ -1125,7 +1130,39 @@ function newCase() {
   addrMsg = { taxpayer: '', asset: '' };
   resetResult(false); dirty = false;
   renderForm(); renderRecords(); renderCases();
+  if (EMBED) window.parent.postMessage({ type: 'tr-new-case' }, location.origin);
   msg('새 건을 시작합니다. 보관함과 계산 기록은 그대로 있습니다.');
+}
+
+// ── 양도소득세 계산기 탭 안에 붙었을 때 (index.html#transfer → 이 화면을 프레임으로) ─────────────
+// 계산기가 「계산하기」를 누를 때마다 계산 기록을 메모리 메시지로 보낸다. 같은 사이트·부모 창에서 온 것만 받는다.
+const EMBED = typeof window !== 'undefined' && window.parent !== window && /^#embed$/.test(location.hash);
+function onParentMessage(e) {
+  if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.type !== 'tr-record') return;
+  const rec = sanitizeRecord(e.data.record);
+  if (!rec) return;
+  const old = S.records.find((r) => r.id === rec.id);
+  if (old && old.status === 'filed') {
+    window.parent.postMessage({ type: 'tr-new-case' }, location.origin);
+    msg('이 계산은 이미 신고 완료로 표시했습니다. 계산기에서 다시 「계산하기」를 누르면 새 기록으로 넘어옵니다.');
+    return;
+  }
+  S.records = addRecords(S.records.filter((r) => r.id !== rec.id), [rec]).list;
+  S.records = setRecordStatus(S.records, rec.id, 'planned').list;
+  applyRecordToReturn(S, S.records.find((r) => r.id === rec.id), blank());
+  dirty = true;
+  resetResult(true);
+  renderForm(); renderRecords();
+  msg(old ? '계산기에서 고친 값으로 신고서를 다시 채웠습니다 (인적사항·양수인·소재지는 그대로).'
+    : '계산기 값으로 신고서를 채웠습니다. 인적사항·양수인·소재지와 부표 3의 거래상대방·증빙을 더 적으세요.');
+}
+function initEmbed() {
+  document.body.classList.add('tr-embed');
+  window.addEventListener('message', onParentMessage);
+  const send = () => window.parent.postMessage({ type: 'tr-height', h: document.documentElement.scrollHeight }, location.origin);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(send).observe(document.body);
+  send();
+  window.parent.postMessage({ type: 'tr-ready' }, location.origin);
 }
 
 // ── 가상 예시 (실존 인물이 아님 — 주민등록번호는 2월 30일생으로 만들어 실제 번호일 수 없다) ──
@@ -1159,6 +1196,7 @@ function fillDemo() {
 
 // ── 시작 ────────────────────────────────────────────────────────────────────
 function init() {
+  if (EMBED) initEmbed();
   renderForm();
   renderRecords();
   renderCases();

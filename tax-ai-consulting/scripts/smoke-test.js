@@ -113,6 +113,25 @@ for (const spec of PAGES) {
             if (!t2 || !t2.includes('양도소득세')) note(spec.html, `[transfer/${asset}] 계산 결과가 표시되지 않음`);
             if (await page.isVisible('#fields [data-name="isWvr"]')) note(spec.html, `[transfer/${asset}] 주택 전용 입력이 숨겨지지 않음`);
           }
+          // 한 번 입력 → 같은 탭 아래 신고서·전자신고 화면에 그대로 채워지는지 (감면 포함), 다시 계산하면 따라 바뀌는지
+          await page.selectOption('#fields [data-name="assetType"]', '토지');
+          await page.selectOption('#fields [data-name="ctaKind"]', 'farm8');
+          await page.click(spec.btn);
+          await page.waitForTimeout(200);
+          await page.click('#openReportBtn');
+          const fr = page.frameLocator('#reportFrame');
+          await fr.locator('[data-p="asset.kind"]').waitFor({ timeout: 8000 });
+          await page.waitForTimeout(500);
+          const got = await fr.locator('[data-p="asset.kind"]').inputValue().catch(() => '');
+          const cta = await fr.locator('[data-p="adjust.cta.kind"]').inputValue().catch(() => '');
+          if (got !== '토지' || cta !== 'farm8') note(spec.html, `[transfer→신고서] 계산기 값이 신고서에 채워지지 않음 (자산 ${got}, 감면 ${cta})`);
+          await page.fill('#fields [data-name="marketPrice"]', '777,000,000');
+          await page.click(spec.btn);
+          await page.waitForTimeout(500);
+          const sp = await fr.locator('[data-p="amounts.salePrice"]').inputValue().catch(() => '');
+          if (sp.replace(/\D/g, '') !== '777000000') note(spec.html, `[transfer→신고서] 다시 계산한 양도가액이 신고서에 반영되지 않음 (${sp})`);
+          const leak2 = await page.evaluate(() => localStorage.length + sessionStorage.length);
+          if (leak2) note(spec.html, '[transfer→신고서] 브라우저 저장소에 값이 남음');
         }
       }
       // 상단 세목 버튼 → 본문이 그 세목 하위 메뉴(도구 카드)로 바뀌어야 한다

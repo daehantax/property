@@ -22,6 +22,8 @@
  *  - 위택스 전자신고 파일 규격은 확보하지 못해 파일은 만들지 않고 「위택스 입력표」만 만든다.
  */
 
+import { CTA_REDUCTIONS } from './cta-reductions.js';
+
 export const RECORD_SCHEMA = 'daehantax.transfer-record';
 export const RECORD_VERSION = 1;
 
@@ -73,6 +75,20 @@ function pickRedev(r) {
   if (!r.houseStatus) out.houseStatus = 'two';   // 모르면 과세 쪽으로 — 비과세는 직접 고르게
   return out;
 }
+/** 조특법 감면 (자경농지·농지대토·공익사업 수용·장기임대주택) — 계산기 ⑤ → 신고서 ⑦. 금액·연수·예/아니오만 */
+const CTA_NUM = ['farmYears', 'prevFarmYears', 'totalFarmYears', 'rentYears',
+  'compCash', 'compBond', 'compBond3', 'compBond5', 'reducibleIncome', 'priorYear', 'prior4', 'priorSwap'];
+const CTA_YES = ['resident', 'directFarm', 'zonedOver3y', 'timingOk', 'areaValueOk', 'newFarmStarted',
+  'acquired2y', 'selfFarmed', 'sunsetConfirmed', 'nationalHousing', 'builtOk', 'rentStartBy2000', 'fullExempt'];
+const yes = (x) => x === true || x === 1 || x === '1' || x === 'yes' || x === 'y';
+function pickCta(src, assetType) {
+  const kind = typeof src?.kind === 'string' ? src.kind : '';
+  if (!CTA_REDUCTIONS[kind] || !CTA_REDUCTIONS[kind].assets.includes(assetType)) return null;
+  const out = { kind };
+  for (const k of CTA_NUM) out[k] = Math.max(num(src[k]), 0);
+  for (const k of CTA_YES) out[k] = yes(src[k]);
+  return out;
+}
 const WVR = ['다주택', '1세대1주택', '기타'];
 const isISO = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -99,8 +115,12 @@ export function pickCalcInput(v = {}) {
   if (!ASSET_TYPES.includes(out.assetType)) out.assetType = '주택';
   if (!WVR.includes(out.isWvr) || out.assetType !== '주택') out.isWvr = out.assetType === '주택' ? '다주택' : '기타';
   if (out.assetType === '입주권' && plain(v.redev)) out.redev = pickRedev(v.redev);
+  // 계산기는 감면을 ctaKind + 낱개 칸으로, 기록은 cta 묶음으로 갖는다 (둘 다 받는다)
+  const cta = pickCta(plain(v.cta) ? v.cta : { ...v, kind: v.ctaKind }, out.assetType);
+  if (cta && !(out.unregistered === 1)) out.cta = cta;
   out.unregistered = out.unregistered === 1 && out.assetType !== '분양권' && out.assetType !== '입주권' ? 1 : 0;
   out.isAdj = out.isAdj === 1 ? 1 : 0;
+  if (out.unregistered === 1) delete out.cta;   // 미등기는 감면 배제
   return out;
 }
 
@@ -261,7 +281,7 @@ export const plannedRecords = (list) => list.filter((r) => r.status === 'planned
 /**
  * 계산 기록을 신고서 입력값(transfer-report.js 의 상태 S)에 채울 값으로 바꾼다.
  * 인적사항·양수인·주소·거래상대방은 건드리지 않는다(신고서 화면에서 입력).
- * @returns {{asset:object, amounts:object, house:object}}
+ * @returns {{asset:object, amounts:object, house:object|null, adjust:object}}
  */
 export function recordToReturnPatch(rec) {
   const c = rec.calc;
@@ -271,8 +291,18 @@ export function recordToReturnPatch(rec) {
   }
   const isHouse = c.assetType === '주택';
   const rd = c.assetType === '입주권' ? (c.redev || pickRedev({})) : null;
+  const ct = c.cta;
   return {
     asset: { kind: c.assetType, saleDate: c.saleDate, acquireDate: c.acqDate, unregistered: c.unregistered === 1 },
+    // 감면: 신고서 ⑦ 입력 모양(금액·연수는 글자, 예/아니오는 true/false)으로. 감면세액(⑪)은 신고서가 자동 계산
+    adjust: {
+      reductionTax: '', reductionKind: '', ruralBase: '',
+      cta: ct ? {
+        ...Object.fromEntries(CTA_NUM.map((k) => [k, ct[k] ? String(ct[k]) : ''])),
+        ...Object.fromEntries(CTA_YES.map((k) => [k, !!ct[k]])),
+        kind: ct.kind,
+      } : { kind: '' },
+    },
     amounts: {
       salePrice: String(c.marketPrice || ''), acqType: 'actual', acqValue: '', sch3,
       ...(rd ? {
@@ -285,7 +315,8 @@ export function recordToReturnPatch(rec) {
       } : {}),
     },
     house: isHouse ? {
-      isWvr: c.isWvr,
+      // 신고서는 「1세대1주택」과 「과세(기타)」 두 가지 — 계산기의 「다주택」은 과세(기타)로 옮기고 중과 판정은 주택수·조정지역으로 한다
+      isWvr: c.isWvr === '1세대1주택' ? '1세대1주택' : '기타',
       stayYears: c.stayPeriod,
       ownCount: c.isWvr === '다주택' ? c.ownCount : 1,
       isAdj: c.isWvr === '다주택' ? String(c.isAdj) : '0',
@@ -321,4 +352,30 @@ export function localTaxSheet(ret) {
       '방법 2 — 위택스에서 직접 신고: 위택스의 개인지방소득세(양도소득분) 신고 화면에 위 표대로 입력합니다. 감면·가산세가 있거나 납부서를 기다리지 않고 바로 낼 때 씁니다.',
     ],
   };
+}
+
+/**
+ * 계산 기록 → 신고서 상태에 채운다 (계산기에서 바로 넘어올 때·「신고서에 채우기」 둘 다 이것을 쓴다).
+ * 앞서 다른 건으로 입력한 주택 판정·감면 값이 남지 않도록 house·adjust 는 빈 값에서 다시 채우고,
+ * 인적사항·양수인·소재지·신고 구분 같은 신고서 전용 칸은 그대로 둔다.
+ * @param {object} state 신고서 상태 S (바뀐다)
+ * @param {object} rec   계산 기록
+ * @param {object} fresh 빈 신고서 상태 (blank())
+ */
+export function applyRecordToReturn(state, rec, fresh) {
+  const patch = recordToReturnPatch(rec);
+  Object.assign(state.asset, patch.asset);
+  if (patch.asset.kind !== '주택') state.asset.saleCause = state.asset.saleCause || '매매';
+  state.amounts = { ...fresh.amounts, ...patch.amounts };
+  state.house = { ...fresh.house, ...(patch.house || {}) };
+  state.adjust = {
+    ...fresh.adjust,
+    // 직전 신고(합산)·가산세 칸은 신고서 전용이므로 남긴다
+    prevIncome: state.adjust?.prevIncome ?? '', prevTax: state.adjust?.prevTax ?? '',
+    penFile: state.adjust?.penFile ?? '', penPay: state.adjust?.penPay ?? '', installment: state.adjust?.installment ?? '',
+    ...patch.adjust,
+    cta: { ...fresh.adjust.cta, ...patch.adjust.cta },
+  };
+  state.activeRecordId = rec.id;
+  return state;
 }
