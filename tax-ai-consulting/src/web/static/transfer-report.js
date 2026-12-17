@@ -1083,6 +1083,8 @@ const BOX_FILE = '양도세보관함.yangdo';
 const dlFileName = () => `양도세보관함_${nowStamp().replace(/[-: ]/g, '').slice(0, 12)}.yangdo`;
 const fsApi = () => typeof window !== 'undefined' && typeof window.showOpenFilePicker === 'function' && typeof window.showSaveFilePicker === 'function';
 const PICK_TYPES = [{ description: '양도세 보관함', accept: { 'application/json': ['.yangdo'] } }];
+// 파일 고르는 창은 처음에 바탕화면을 연다(석제 님 요청 2026-12-17). 한 번 고른 폴더는 크롬이 기억해 다음에도 그 폴더를 연다(id).
+const PICK_AT = { id: 'yangdo-box', startIn: 'desktop' };
 const sanitizers = {
   sanitizeState: (st) => mergeState(blank(), { ...st, records: [] }),
   sanitizeRecords: (recs) => mergeState(blank(), { records: Array.isArray(recs) ? recs : [] }).records,
@@ -1162,13 +1164,14 @@ function renderCases() {
       <p class="box-msg" id="boxMsg">${esc(lastMsg)}</p></div>
     <ul class="box-guide box-btn-guide">
       <li><b>📂 보관함 열기</b> — 평소에는 이것. 전에 저장해 둔 보관함 파일(.yangdo)을 PC에서 골라 엽니다.</li>
-      <li><b>＋ 새 보관함 만들기</b> — 처음 한 번만. 비어 있는 보관함 파일을 새로 만들어 PC에 저장할 곳을 정합니다.</li>
+      <li><b>＋ 새 보관함 만들기</b> — 처음 한 번만. 저장 창이 <b>바탕화면</b>에서 열리니 그대로 「저장」을 누르면 바탕화면에 「양도세보관함」 파일이 생깁니다.</li>
       <li><b>💾 보관함에 저장</b> — 지금 연 보관함 파일에 상담 기록·신고 건을 저장합니다.</li>
     </ul>
     <ul class="box-guide">
       <li><b>상담 기록</b> — 계산기로 계산해서 고객에게 안내한 금액. 고객 이름·메모와 함께 남습니다.</li>
       <li><b>신고 건</b> — 인적사항까지 넣어 신고서·전자신고 파일을 만든 건.</li>
       <li>둘 다 <b>내 PC의 보관함 파일 하나(.yangdo)</b>에 저장됩니다. 일을 시작할 때 「📂 보관함 열기」로 그 파일을 여세요.</li>
+      <li>이 화면을 바탕화면 아이콘으로 두려면: 크롬 오른쪽 위 <b>⋮</b> 메뉴의 「저장 및 공유」(버전에 따라 「전송, 저장, 공유」) 안 <b>바로가기 만들기</b> → 「창으로 열기」 체크 → 만들기.</li>
     </ul>
     <p class="tr-note box-warn">⚠ 보관함 파일에는 주민번호가 그대로 들어 있습니다. 공유 폴더처럼 다른 사람이 볼 수 있는 곳에 두지 마세요.</p>
     ${resume}
@@ -1190,7 +1193,7 @@ async function writeBoxFile(text, silent = false) {
     try {
       if (!boxHandle) {
         if (silent) return { ok: false };
-        boxHandle = await window.showSaveFilePicker({ suggestedName: BOX_FILE, types: PICK_TYPES });
+        boxHandle = await window.showSaveFilePicker({ suggestedName: BOX_FILE, types: PICK_TYPES, ...PICK_AT });
       }
       if (silent && typeof boxHandle.queryPermission === 'function'
         && (await boxHandle.queryPermission({ mode: 'readwrite' })) !== 'granted') return { ok: false };
@@ -1302,7 +1305,7 @@ async function openBox() {
   if (boxName && (dirty || boxDirty) && !window.confirm('저장하지 않은 변경이 있습니다. 다른 보관함을 열까요?')) return;
   if (fsApi()) {
     try {
-      const [h] = await window.showOpenFilePicker({ types: PICK_TYPES, multiple: false });
+      const [h] = await window.showOpenFilePicker({ types: PICK_TYPES, multiple: false, ...PICK_AT });
       // 연 김에 쓰기 허락도 받아 둔다 — 그래야 계산기에서 「상담 기록으로 저장」할 때 바로 파일에 쓴다
       try { if (typeof h.requestPermission === 'function') await h.requestPermission({ mode: 'readwrite' }); } catch { /* 나중에 저장 버튼에서 다시 묻는다 */ }
       await openBoxText(await (await h.getFile()).text(), h);
