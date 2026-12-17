@@ -143,3 +143,36 @@ describe('전자신고: 양도·취득 원인과 등기원인이 맞물린다', 
     expect(ef.ok).toBe(true);
   });
 });
+
+describe('세무대리인 고정값(대한세무법인)으로 만든 전자신고 파일 (2026-12-17 점검)', () => {
+  const FIRM = { name: '대한세무법인', bizNo: '129-81-68431', birth: '', phone: '031-783-8877' };
+  const build = (mgmtNo) => {
+    const S0 = blank();
+    S0.agent = { ...FIRM, mgmtNo };
+    const { S } = flow({ assetType: '토지', marketPrice: 500_000_000, basePrice: 200_000_000 }, S0);
+    for (const row of S.amounts.sch3) {
+      if (['acqLegalFee', 'acqBrokerFee', 'capRepair', 'saleBrokerFee'].includes(row.key)) Object.assign(row, { vendor: '가상상호', bizNo: '1298168431', payDate: '2026-11-15', evidence: '01' });
+    }
+    const input = toInput(S);
+    return buildTransferEfile({ ret: buildTransferReturn(input), input, efile: input.efile });
+  };
+  it('하이픈이 든 사업자번호·전화번호도 숫자만 들어가고, 파일 형식 검증을 통과한다', async () => {
+    const { verifyTransferEfile, describeTransferEfile } = await import('../../src/core/efile/transfer-efile.js');
+    const ef = build('T00000');
+    expect(ef.errors || []).toEqual([]);
+    expect(ef.ok).toBe(true);
+    expect(ef.fileName).toMatch(/^\d{8}C116300\.01$/);
+    expect(verifyTransferEfile(ef.bytes, { fileName: ef.fileName }).errors || []).toEqual([]);
+    const head = describeTransferEfile(ef.bytes).find((r) => r.code === '01');
+    expect(head.length).toBe(350);
+    const cell = (n) => head.cells.find((c) => c.name === n)?.value;
+    expect(cell('세무대리사업자등록번호')).toBe('1298168431');
+    expect(cell('세무대리인전화번호')).toBe('0317838877');
+    expect(cell('세무대리인성명')).toBe('대한세무법인');
+  });
+  it('관리번호와 생년월일이 둘 다 없으면 파일을 만들지 않고 알려 준다', () => {
+    const ef = build('');
+    expect(ef.ok).toBe(false);
+    expect(ef.errors.join()).toContain('관리번호나 생년월일');
+  });
+});

@@ -334,7 +334,7 @@ function render(r) {
     <div class="lawref"><b>근거</b> (책 = 국세청 「2026 주택과 세금」)<br>${r.lawRef.join('<br>')}</div>
     <div class="muted">※ 참고용 계산입니다. 세대 판정, 일시적 2주택 등 특례 충족 여부, 평가액 변경, 1+1 분양, 감면, 세제개편안(2027년 이후 양도분) 등은 반영되지 않을 수 있어 실제 신고 전 세무 전문가 확인이 필요합니다.</div>
     ${r.mode === 'inway' ? `<div class="notes" style="background:#eef6ff;border-color:#9cc3ea"><b style="font-size:14px">🗂 신고서로 넘기기</b>
-      <p style="margin:6px 0">이 계산을 <b>계산 기록 파일</b>로 내려받으면 「양도세 신고서·전자신고」 화면에서 불러와 신고서(자산종류: 조합원입주권)를 채울 수 있습니다.
+      <p style="margin:6px 0">이 계산을 <b>계산 기록 파일</b>로 내려받으면 양도소득세 계산기 아래 보관함의 「예전 계산 기록 파일 가져오기」로 불러와 신고서(자산종류: 조합원입주권)를 채울 수 있습니다.
       기록에는 금액·날짜·판정값만 들어가고 성명·주민등록번호는 들어가지 않습니다.</p>
       <button type="button" class="btn-primary" id="saveRecordBtn">⬇ 계산 기록 내려받기</button> <span id="recordMsg"></span></div>` : ''}
     <button class="btn-print" id="printBtn">🖨 계산 내역 인쇄 / PDF 저장</button>`;

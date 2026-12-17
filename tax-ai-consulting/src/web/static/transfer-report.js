@@ -1125,7 +1125,7 @@ function recordRow(r) {
     <td><b>${esc(recName(r))}</b>${r.memo ? `<br><span class="tr-note">${esc(r.memo)}</span>` : ''}</td>
     <td class="c-hide">${recLine(r)}</td>
     <td style="white-space:nowrap"><b>${fmt(tax)}원</b><br><span class="tr-note">양도세 ${fmt(filed ? r.filing.transferTax : r.result.transferTax)} + 지방세 ${fmt(filed ? r.filing.localTax : r.result.localTax)}</span>${filed ? '<br><span class="tr-note">(신고한 세액)</span>' : ''}</td>
-    <td><span class="case-badge${STAGE_CLS[st]}">${esc(RECORD_STATUS[st].label)}</span></td>
+    <td><span class="case-badge${STAGE_CLS[st]}">${esc(st === 'planned' && !BOX.cases.some((c) => c.state?.activeRecordId === r.id) ? '지금 신고서에 불러옴' : RECORD_STATUS[st].label)}</span></td>
     <td style="white-space:nowrap">${st === 'filed' && !hasCase ? '' : `<button type="button" class="btn-sub" data-rec-report="${r.id}">${hasCase ? '신고서 열기' : '신고서 작성'}</button>`}
       ${r.status === 'filed' ? '' : ` <button type="button" class="btn-sub btn-danger" data-rec-del="${r.id}">지우기</button>`}</td></tr>`;
 }
@@ -1194,7 +1194,9 @@ function renderCases() {
     <div class="box-tabs"><button type="button" data-box-tab="records" class="${boxTab === 'records' ? 'on' : ''}">상담 기록 ${nRec}</button><button type="button" data-box-tab="cases" class="${boxTab === 'cases' ? 'on' : ''}">신고 건 ${nCase}</button>
       <input type="search" id="caseSearch" placeholder="고객 이름·날짜로 찾기" value="${esc(boxQuery)}"></div>
     ${boxTab === 'records'
-    ? `${recTable}<p style="margin:10px 0 0"><button type="button" class="btn-sub" id="recImportBtn" style="font-size:13px;padding:6px 10px">예전 계산 기록 파일(.json) 가져오기</button></p>`
+    ? `${recTable}<details class="tr-more" style="margin-top:10px"><summary>예전 계산 기록 파일 가져오기 (보관함 전에 내려받아 둔 .json 파일이 있을 때만)</summary>
+        <p class="tr-note">PC에 있는 .json 파일을 골라 상담 기록에 더합니다. 인터넷에서 가져오는 것은 없습니다.</p>
+        <button type="button" class="btn-sub" id="recImportBtn" style="font-size:13px;padding:6px 10px">.json 파일 고르기</button></details>`
     : `${caseTable}<p style="margin:10px 0 0"><button type="button" class="btn-sub" data-box="new">＋ 새 신고 건</button></p>`}`;
 }
 
