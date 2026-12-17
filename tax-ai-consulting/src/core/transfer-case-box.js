@@ -1,13 +1,15 @@
 /**
  * 양도세 신고 건 보관함 — 여러 신고 건을 한 파일에 모아 두고, 고객 이름·양도일로 다시 찾아 여는 기능의 계산 부분
  *
- * 보관함은 화면의 메모리에만 있다가, 사용자가 「이 건 저장」을 누를 때 파일(.yangdo, 암호 없는 JSON) 하나로 PC에 저장된다.
+ * 보관함은 화면의 메모리에만 있다가, 사용자가 「보관함에 저장」을 누를 때 파일(.yangdo, 암호 없는 JSON) 하나로 PC에 저장된다.
+ * 구글 드라이브 저장은 석제 님 결정(2026-12-17)으로 쓰지 않는다 — PC 파일만.
  * 석제 님 요청(2026-12-16)으로 주민등록번호도 그대로 저장하고 다시 열면 채워진다 — 파일을 다른 사람이 볼 수 있는 곳에 두면 안 된다.
  * 이 모듈은 서버·브라우저 저장소를 쓰지 않는 순수 함수만 둔다 (tests/web/transfer-report-privacy.test.js 가 검사).
  *
  * 보관함 모양: { kind: 'yangdo-box', cases: [{ id, savedAt, state }], records: [...] }
  *  - state  : 신고서 입력값 한 건 (계산 기록 목록 records 는 빼고 보관함에 한 번만 둔다)
- *  - records: 계산기에서 가져온 계산 기록 (상담용 · 신고 예정 · 신고 완료) — 모든 건이 같이 쓴다
+ *  - cases  : 「신고 건」 — 인적사항까지 넣어 신고서·전자신고 파일을 만든 건
+ *  - records: 「상담 기록」 — 계산기로 계산해 고객에게 안내한 금액 (고객 이름·메모, 상담만 · 신고서 작성 중 · 신고 완료)
  */
 
 export const BOX_KIND = 'yangdo-box';
@@ -72,11 +74,11 @@ export function removeCase(box, id) {
   return { ...box, cases: box.cases.filter((c) => c.id !== id) };
 }
 
-/** 목록 — 검색어(고객 이름·양도일·소재지 일부)로 거르고, 양도일 최근 순 → 저장 최근 순 */
+/** 목록 — 검색어(고객 이름·양도일·소재지 일부, 띄어쓰기로 여러 개)로 거르고, 양도일 최근 순 → 저장 최근 순 */
 export function listCases(box, query = '') {
-  const q = String(query).trim();
+  const words = String(query).trim().split(/\s+/).filter(Boolean);
   return box.cases.map(caseSummary)
-    .filter((s) => !q || s.name.includes(q) || s.saleDate.includes(q) || s.address.includes(q))
+    .filter((s) => words.every((w) => `${s.name} ${s.saleDate} ${s.address}`.includes(w)))
     .sort((a, b) => b.saleDate.localeCompare(a.saleDate) || b.savedAt.localeCompare(a.savedAt));
 }
 

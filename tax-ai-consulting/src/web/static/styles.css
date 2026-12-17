@@ -373,6 +373,14 @@ body.print-result .print-target .result-headline .amount { font-size: 28px !impo
 
 /* 양도소득세 계산기 탭 안의 신고서·전자신고 영역 */
 .report-area { margin-top: 18px; }
+.rec-inputs { display: grid; grid-template-columns: 1fr 2fr; gap: 8px 12px; margin: 6px 0 8px; }
+.rec-inputs label { font-size: 13.5px; font-weight: 700; color: #34495e; display: flex; flex-direction: column; gap: 4px; }
+.rec-inputs input { padding: 8px 10px; font-size: 14.5px; }
+#recordBox p { font-size: 13.5px; line-height: 1.65; color: #47606f; margin: 0 0 10px; }
+.rec-msg { margin-top: 8px; font-size: 14px; font-weight: 600; color: #1a5276; }
+.rec-msg:empty { display: none; }
+.rec-msg.ok { color: #1e7b3c; } .rec-msg.wait { color: #9a5b0c; }
+@media (max-width: 600px) { .rec-inputs { grid-template-columns: 1fr; } }
 .report-head h2 { margin: 0 0 4px; font-size: 18px; color: #123a54; }
 .report-head p { margin: 0 0 10px; font-size: 14px; color: #5f7180; line-height: 1.6; }
 .report-head .btn-sub { padding: 4px 10px; border: 1px solid #b4c0cb; border-radius: 8px; background: #fff; color: #1a5276; font-size: 13px; cursor: pointer; font-family: inherit; }

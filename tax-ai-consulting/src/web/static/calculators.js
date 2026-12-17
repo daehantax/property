@@ -19,6 +19,7 @@ import { calcCtaReduction, CTA_REDUCTIONS } from '../../core/cta-reductions.js';
 import { marked }            from 'marked';
 
 const $ = (id) => document.getElementById(id);
+const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const won = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
 const fmt = (n) => Number(n).toLocaleString('ko-KR');
 
@@ -675,21 +676,11 @@ const CALCULATORS = [
 ];
 
 let activeId = CALCULATORS[0].id;
-let lastRecordSource = null;   // 마지막 양도소득세 계산 { v: 입력값, r: 엔진 결과 } — 계산 기록 내려받기용
+let lastRecordSource = null;   // 마지막 양도소득세 계산 { v: 입력값, r: 엔진 결과 } — 상담 기록·신고서로 넘길 때 쓴다
 
-/** 마지막 양도소득세 계산을 계산 기록 파일(JSON)로 내려받는다 */
-function downloadRecord() {
-  if (!lastRecordSource) return;
-  const rec = createRecord(lastRecordSource.v, lastRecordSource.r);
-  const name = `양도세계산기록_${rec.createdAt.replace(/[-:]/g, '').replace(' ', '-')}_${rec.id}.json`;
-  const url = URL.createObjectURL(new Blob([JSON.stringify(rec, null, 2)], { type: 'application/json' }));
-  const a = document.createElement('a');
-  a.href = url; a.download = name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-  const m = $('recordMsg');
-  if (m) m.textContent = `내려받았습니다 (${name})`;
-}
+// 「이 계산 남기기」 칸에 적은 고객 이름·메모 (다시 계산해도 그대로 둔다)
+let recClient = '';
+let recMemo = '';
 const activeCalc = () => CALCULATORS.find((c) => c.id === activeId);
 
 function fieldHtml(f) {
@@ -770,6 +761,9 @@ function renderForm() {
   if (activeId !== 'transfer') hideReport();
   else { const a = document.getElementById('reportArea'); if (a && reportFrame()?.dataset.ready) a.hidden = false; }
   $('result').style.display = 'none';
+  $('empty').innerHTML = activeId === 'transfer'
+    ? '입력값을 넣고 「계산하기」를 누르세요.<p style="margin-top:14px"><button type="button" class="btn-sub" id="showBoxBtn">📂 보관함 보기 (상담 기록 · 신고 건)</button></p>'
+    : '입력값을 넣고 「계산하기」를 누르세요.';
   $('empty').style.display = 'block';
 }
 
@@ -807,6 +801,8 @@ function calculate() {
     const rv = collect();
     if (/비과세 요건 미충족/.test(comps[0].label || '')) rv.isWvr = '기타';
     lastRecordSource = { v: rv, r: out.recordResult || comps[0].result };
+    // 새 계산은 새 기록 — 단, 아래에서 신고서를 쓰는 중이면 같은 기록을 고친다(신고서도 같이 바뀐다)
+    if (frameView !== 'report') recId = '';
   } else lastRecordSource = null;
   const stepsMd = renderCalcSteps(
     comps.map((c, i) => ({ caseNo: i, ...c })),
@@ -823,63 +819,100 @@ function calculate() {
     ${out.extraHtml ?? ''}
     <div class="steps">${marked.parse(stepsMd, { async: false })}</div>
     ${lawRef.length ? `<div class="lawref"><b>근거 법령</b><br>${lawRef.join('<br>')}</div>` : ''}
-    ${lastRecordSource ? `<div class="note-box" id="recordBox"><h4>📝 이 계산으로 신고서·전자신고 만들기</h4>
-      <p>아래에 <b>신고서 작성 화면</b>이 열리고, 지금 입력한 자산·날짜·금액·필요경비·주택 판정·감면이 <b>그대로 채워집니다</b>. 다시 입력할 필요 없이 인적사항·양수인·소재지·증빙만 더 적으면 신고서와 홈택스 전자신고 파일(.01)이 만들어집니다.
-      신고서 화면이 열린 채로 계산기 값을 고쳐 다시 「계산하기」를 누르면 신고서도 함께 바뀝니다(인적사항은 그대로).</p>
-      <button type="button" class="btn-primary" id="openReportBtn">${reportFrame() ? '↻ 신고서에 다시 반영' : '📝 신고서·전자신고 작성 열기'}</button>
-      <button type="button" class="btn-sub" id="saveRecordBtn" style="margin-left:6px">⬇ 계산 기록 파일로 남기기</button> <span id="recordMsg"></span></div>` : ''}
+    ${lastRecordSource ? `<div class="note-box" id="recordBox"><h4>📝 이 계산 남기기</h4>
+      <div class="rec-inputs">
+        <label>고객 이름<input type="text" id="recClient" maxlength="30" placeholder="예: 홍길동" value="${esc(recClient)}"></label>
+        <label>메모<input type="text" id="recMemo" maxlength="100" placeholder="예: 6월 잔금 예정, 1주택 확인 필요" value="${esc(recMemo)}"></label>
+      </div>
+      <p><b>상담만</b> 했으면 「상담 기록으로 저장」, 이 계산으로 <b>신고</b>할 거면 「신고서 작성으로 이어가기」를 누르세요.
+      어느 쪽이든 아래 <b>보관함</b>에 남아, 나중에 고객 이름으로 찾아 그때 안내한 세액을 볼 수 있습니다.</p>
+      <button type="button" class="btn-primary" id="saveConsultBtn">💾 상담 기록으로 저장</button>
+      <button type="button" class="btn-sub" id="openReportBtn" style="margin-left:6px">${frameView === 'report' ? '↻ 신고서에 다시 반영' : '📝 신고서 작성으로 이어가기'}</button>
+      <div id="recordMsg" class="rec-msg"></div></div>` : ''}
     <div class="disclaimer">※ 참고용 계산이며, 실제 신고 전 세무 전문가 확인이 필요합니다. (기준: 2026.5.10 시행분 ·
       <a href="law-updates.html#audit">엔진 세법 검증표 보기</a>)</div>
   `;
   $('empty').style.display = 'none';
   $('result').style.display = 'block';
-  // 신고서 화면이 이미 열려 있으면 새 계산을 바로 넘긴다 (한 번 입력 → 계산·신고서·전자신고 파일)
-  if (lastRecordSource && reportFrame()) sendToReport();
+  // 아래에서 신고서를 쓰는 중이면 새 계산을 바로 넘긴다 (한 번 입력 → 계산·신고서·전자신고 파일)
+  if (lastRecordSource && reportFrame() && frameView === 'report') sendRecord('report');
   else if (!lastRecordSource) hideReport();
 }
 
-// ── 신고서·전자신고 (같은 탭 안) ─────────────────────────────────────────────
-// 신고서 화면(transfer-report.html)은 주민등록번호를 다뤄 외부 통신을 막는 보안정책을 따로 갖고 있다.
-// 그 격리를 유지하려고 같은 사이트의 프레임으로 이 탭 아래에 붙이고, 계산 입력값은 메모리 안 메시지(postMessage)로만 넘긴다
+// ── 보관함 · 신고서 (같은 탭 안) ─────────────────────────────────────────────
+// 보관함·신고서 화면(transfer-report.html)은 주민등록번호를 다뤄 외부 통신을 막는 보안정책을 따로 갖고 있다.
+// 그 격리를 유지하려고 같은 사이트의 프레임으로 이 탭 아래에 붙이고, 계산 값은 메모리 안 메시지(postMessage)로만 넘긴다
 // (파일·브라우저 저장소·주소창을 거치지 않는다).
-let reportRecId = '';
+let recId = '';        // 지금 계산의 기록 번호 — 같은 계산을 두 번 저장해도 한 건만 남게
+let frameView = '';    // 프레임이 지금 보여 주는 것: 'box' 보관함 | 'report' 신고서
+let pendingMsg = null; // 프레임이 준비되기 전에 누른 버튼 — 준비되면 보낸다
 const reportFrame = () => document.getElementById('reportFrame');
-function openReport() {
+function openArea() {
   let area = document.getElementById('reportArea');
   if (!area) {
     area = document.createElement('div');
     area.id = 'reportArea';
     area.className = 'panel report-area';
-    area.innerHTML = `<div class="report-head"><h2>② 신고서 · 전자신고 파일</h2>
-      <p>위 계산기에서 넣은 값이 채워져 있습니다. 인적사항·양수인·소재지·증빙을 더 적고 「신고서 작성하기」를 누르세요.
-      이 영역에 넣은 인적사항은 이 브라우저 밖으로 나가지 않습니다. <a href="transfer-report.html" target="_blank" rel="noopener">따로 열기</a> ·
+    area.innerHTML = `<div class="report-head"><h2>② 보관함 · 신고서</h2>
+      <p>상담 기록과 신고 건을 <b>내 PC의 보관함 파일 하나</b>에 모읍니다. 여기 넣은 인적사항은 이 브라우저 밖으로 나가지 않습니다.
+      <a href="transfer-report.html" target="_blank" rel="noopener">따로 열기</a> ·
       <button type="button" class="btn-sub" id="closeReportBtn">닫기</button></p></div>
-      <iframe id="reportFrame" src="transfer-report.html#embed" title="양도소득세 신고서·전자신고 작성" style="width:100%;border:0;min-height:900px"></iframe>`;
+      <iframe id="reportFrame" src="transfer-report.html#embed" title="양도세 보관함 · 신고서 · 전자신고 작성" style="width:100%;border:0;min-height:480px"></iframe>`;
     document.getElementById('calcArea').appendChild(area);
   }
   area.hidden = false;
-  if (reportFrame().dataset.ready) sendToReport();
-  area.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const b = document.getElementById('openReportBtn'); if (b) b.textContent = '↻ 신고서에 다시 반영';
+  return area;
+}
+function postToFrame(m) {
+  const f = reportFrame();
+  if (f && f.dataset.ready) f.contentWindow.postMessage(m, location.origin);
+  else pendingMsg = m;
 }
 function hideReport() {
   const area = document.getElementById('reportArea');
   if (area) area.hidden = true;
 }
-function sendToReport() {
-  const f = reportFrame();
-  if (!f || !f.dataset.ready || !lastRecordSource) return;
-  const rec = createRecord(lastRecordSource.v, lastRecordSource.r, reportRecId ? { id: reportRecId } : {});
-  reportRecId = rec.id;
-  f.contentWindow.postMessage({ type: 'tr-record', record: rec }, location.origin);
-  const m = $('recordMsg'); if (m) m.textContent = '신고서에 반영했습니다.';
+/** 지금 계산을 기록으로 만들어 보관함(consult) 또는 신고서(report)로 넘긴다 */
+function sendRecord(mode) {
+  if (!lastRecordSource) return;
+  const rec = createRecord(lastRecordSource.v, lastRecordSource.r, { ...(recId ? { id: recId } : {}), client: recClient, memo: recMemo });
+  recId = rec.id;
+  postToFrame({ type: 'tr-record', mode, record: rec });
+}
+function saveConsult() {
+  if (!lastRecordSource) return;
+  openArea();
+  sendRecord('consult');
+  const m = $('recordMsg'); if (m) m.textContent = '보관함에 담는 중…';
+}
+function openReport() {
+  const area = openArea();
+  sendRecord('report');
+  area.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function showBox() {
+  const area = openArea();
+  postToFrame({ type: 'tr-show-box' });
+  area.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 window.addEventListener('message', (e) => {
   const f = reportFrame();
   if (!f || e.origin !== location.origin || e.source !== f.contentWindow || !e.data) return;
-  if (e.data.type === 'tr-ready') { f.dataset.ready = '1'; sendToReport(); }
-  else if (e.data.type === 'tr-height' && Number(e.data.h) > 0) f.style.height = `${Math.ceil(Number(e.data.h)) + 20}px`;
-  else if (e.data.type === 'tr-new-case') reportRecId = '';
+  const d = e.data;
+  if (d.type === 'tr-ready') {
+    f.dataset.ready = '1';
+    if (pendingMsg) { f.contentWindow.postMessage(pendingMsg, location.origin); pendingMsg = null; }
+  } else if (d.type === 'tr-height' && Number(d.h) > 0) f.style.height = `${Math.ceil(Number(d.h)) + 20}px`;
+  else if (d.type === 'tr-new-case') recId = '';
+  else if (d.type === 'tr-view') {
+    frameView = d.view === 'report' ? 'report' : 'box';
+    const b = document.getElementById('openReportBtn');
+    if (b) b.textContent = frameView === 'report' ? '↻ 신고서에 다시 반영' : '📝 신고서 작성으로 이어가기';
+  } else if (d.type === 'tr-saved') {
+    const m = $('recordMsg');
+    if (m) { m.textContent = String(d.text || '').slice(0, 200); m.className = `rec-msg ${d.ok ? 'ok' : 'wait'}`; }
+    if (!d.ok) document.getElementById('reportArea')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 });
 
 // 탭 구성 — 같은 세목(group)의 계산기만 보여 준다. 하나뿐이면 탭 줄을 숨긴다.
@@ -903,10 +936,17 @@ $('calcTabs').addEventListener('click', (e) => {
 });
 $('calcBtn').addEventListener('click', calculate);
 $('result').addEventListener('click', (e) => {
-  if (e.target.id === 'saveRecordBtn') downloadRecord();
+  if (e.target.id === 'saveConsultBtn') saveConsult();
   else if (e.target.id === 'openReportBtn') openReport();
 });
-document.addEventListener('click', (e) => { if (e.target.id === 'closeReportBtn') hideReport(); });
+$('result').addEventListener('input', (e) => {
+  if (e.target.id === 'recClient') recClient = e.target.value;
+  else if (e.target.id === 'recMemo') recMemo = e.target.value;
+});
+document.addEventListener('click', (e) => {
+  if (e.target.id === 'closeReportBtn') hideReport();
+  else if (e.target.id === 'showBoxBtn') showBox();
+});
 $('fields').addEventListener('input', refreshForm);
 $('fields').addEventListener('change', refreshForm);
 
