@@ -603,6 +603,8 @@ function collect() {
 }
 
 const row = (label, v, cls = 'n') => `<tr><th>${label}</th><td class="${cls}">${v}</td></tr>`;
+/** 본표 ③~㉑ — 법정 서식처럼 합계 · 국내분 소계 · 국외분 소계 세 칸 (국외 자산은 이 도구 범위 밖이라 비움) */
+const row3 = (label, v) => `<tr><th>${label}</th><td class="n">${v}</td><td class="n">${v}</td><td class="n"></td></tr>`;
 const won = (n) => `${fmt(n)}`;
 
 function mainSheet(ret, input, mask) {
@@ -619,29 +621,30 @@ function mainSheet(ret, input, mask) {
       <tr><th>주소</th><td colspan="5">${esc(tp.address)}</td></tr>
       ${(input.buyers || []).filter((b) => b.name || b.rrn).map((b, i, arr) => `<tr>${i === 0 ? `<th rowspan="${arr.length}">② 양수인</th>` : ''}<th>성명</th><td>${esc(b.name)}</td><th>주민등록번호</th><td>${esc(rrn(b.rrn))}</td><th>지분 / 관계</th><td>${esc(b.shareNum || 1)}/${esc(b.shareDen || 1)} · ${esc((BUYER_RELATIONS[b.relation] || '타인').replace(/ \(.*\)/, ''))}</td></tr>`).join('')}
     </table>
-    <table>
-      <tr><th style="width:46%">③ 세율구분 (코드)</th><td class="c">${m.rateCode}</td></tr>
-      ${row('④ 양도소득금액', won(m.l4))}
-      ${row('⑤ 기신고·결정·경정된 양도소득금액 합계', won(m.l5))}
-      ${row('⑥ 소득감면대상 소득금액', won(m.l6))}
-      ${row('⑦ 양도소득기본공제', won(m.l7))}
-      ${row('⑧ 과세표준 (④+⑤−⑥−⑦)', won(m.l8))}
-      ${row('⑨ 세율', `${Math.round(m.rate * 1000) / 10}%${m.progressiveDeduction ? ` (누진공제 ${fmt(m.progressiveDeduction)})` : ''}`)}
-      ${row('⑩ 산출세액', won(m.l10))}
-      ${row('⑪ 감면세액', won(m.l11))}
-      ${row('⑫ 외국납부세액공제', won(m.l12))}
-      ${row('⑬ 원천징수세액공제', won(m.l13))}
-      ${row('⑭ 연금계좌세액공제', won(m.l14))}
-      ${row('⑮ 전자신고세액공제', won(m.l15))}
-      ${row('⑯ 가산세 — 무(과소)신고', won(m.l16.file))}
-      ${row('⑯ 가산세 — 납부지연', won(m.l16.pay))}
-      ${row('⑯ 가산세 — 기장불성실 등', won(m.l16.book))}
-      ${row('⑯ 가산세 — 계', won(m.l16.total))}
-      ${row('⑰ 기신고·결정·경정세액, 조정공제', won(m.l17))}
-      ${row('⑱ 납부할 세액 (⑩−⑪−⑫−⑬−⑭−⑮+⑯−⑰)', `<b>${won(m.l18)}</b>`)}
-      ${row('⑲ 분납(물납)할 세액', won(m.l19))}
-      ${row('⑳ 납부세액', `<b>${won(m.l20)}</b>`)}
-      ${row('㉑ 환급세액', won(m.l21))}
+    <table class="cols3">
+      <tr><th style="width:40%">구 분</th><th class="c">합 계</th><th class="c">국내분 소계</th><th class="c">국외분 소계</th></tr>
+      <tr><th>③ 세율구분 (코드)</th><td class="c"></td><td class="c">${m.rateCode}</td><td class="c"></td></tr>
+      ${row3('④ 양도소득금액', won(m.l4))}
+      ${row3('⑤ 기신고·결정·경정된 양도소득금액 합계', won(m.l5))}
+      ${row3('⑥ 소득감면대상 소득금액', won(m.l6))}
+      ${row3('⑦ 양도소득기본공제', won(m.l7))}
+      ${row3('⑧ 과세표준 (④+⑤−⑥−⑦)', won(m.l8))}
+      ${row3('⑨ 세율', `${Math.round(m.rate * 1000) / 10}%${m.progressiveDeduction ? ` (누진공제 ${fmt(m.progressiveDeduction)})` : ''}`)}
+      ${row3('⑩ 산출세액', won(m.l10))}
+      ${row3('⑪ 감면세액', won(m.l11))}
+      ${row3('⑫ 외국납부세액공제', won(m.l12))}
+      ${row3('⑬ 원천징수세액공제', won(m.l13))}
+      ${row3('⑭ 연금계좌세액공제', won(m.l14))}
+      ${row3('⑮ 전자신고세액공제', won(m.l15))}
+      ${row3('⑯ 가산세 — 무(과소)신고', won(m.l16.file))}
+      ${row3('⑯ 가산세 — 납부지연', won(m.l16.pay))}
+      ${row3('⑯ 가산세 — 기장불성실 등', won(m.l16.book))}
+      ${row3('⑯ 가산세 — 계', won(m.l16.total))}
+      ${row3('⑰ 기신고·결정·경정세액, 조정공제', won(m.l17))}
+      ${row3('⑱ 납부할 세액 (⑩−⑪−⑫−⑬−⑭−⑮+⑯−⑰)', `<b>${won(m.l18)}</b>`)}
+      ${row3('⑲ 분납(물납)할 세액', won(m.l19))}
+      ${row3('⑳ 납부세액', `<b>${won(m.l20)}</b>`)}
+      ${row3('㉑ 환급세액', won(m.l21))}
     </table>
     <table>
       <tr><th colspan="2">농어촌특별세 납부계산서</th></tr>
