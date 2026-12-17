@@ -356,7 +356,8 @@ export function buildTransferEfile({ ret, input, efile }) {
   [...rows07].sort((a, b) => a.ecode.localeCompare(b.ecode)).forEach((r, i) => {
     if (r.need) {
       // 지급금액이 있으면 사업자등록번호·지급일자·증빙종류 필수 (파일설명서 07-7~10)
-      if (!r.vendor) errors.push(`부표3 「${r.label}」: 거래상대방 상호(성명)를 입력하세요.`);
+      // 상호는 3개 필수 항목에 들지 않는다 — 비우면 항목 이름을 넣고 경고만 한다
+      if (!r.vendor) warnings.push(`부표3 「${r.label}」: 거래상대방 상호를 비워 항목 이름을 넣었습니다. 영수증의 상호를 적어 두길 권합니다.`);
       if (digits(r.bizNo).length !== 10) errors.push(`부표3 「${r.label}」: 거래상대방 사업자등록번호 10자리를 입력하세요(파일설명서 07-7 필수).`);
       if (!r.payDate) errors.push(`부표3 「${r.label}」: 지급일을 입력하세요(파일설명서 07-8 필수).`);
       if (!r.evidence) errors.push(`부표3 「${r.label}」: 증빙종류를 고르세요.`);
@@ -366,7 +367,7 @@ export function buildTransferEfile({ ret, input, efile }) {
       필요경비신고자료일련번호: '000001',
       구분코드: r.ecode,
       상세일련번호: String(i + 1).padStart(6, '0'),
-      // 상호는 필수 칸이라, 거래상대방을 적지 않는 항목은 항목 이름을 넣는다 (확인 필요)
+      // 상호 칸은 비울 수 없어(Not Null), 상호를 적지 않았으면 항목 이름을 넣는다
       상호: r.vendor || r.label.replace(/\s*[(—].*$/, '').slice(0, 20),
       사업자등록번호: r.need ? digits(r.bizNo) : '',
       지급일자: r.need ? ymd(r.payDate) : '',

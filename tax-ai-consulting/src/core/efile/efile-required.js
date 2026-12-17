@@ -6,7 +6,8 @@
  *   02 주소 법정동코드 · 전화번호
  *   04 양수인 주민(사업자)등록번호 · 성명
  *   05 소재지 법정동코드 · 지번 · 양도·취득일자 · 등기원인 · 토지 또는 건물 면적
- *   07 부표3 거래상대방·증빙종류 (거래상대방을 적는 항목, 실지거래가액일 때)
+ *   07 부표3 사업자등록번호·지급일자·증빙종류 (설명서가 「필수」로 표시한 구분코드에 금액이 있을 때, 실지거래가액)
+ *      — 설명서 07-4: 11401·11501·12001·13101·26001~26005·27101·28001~28003·29001. 상호는 이 3개 필수 항목에 없다
  * 입력 상태(S)만 보고 판단하며 값을 밖으로 보내지 않는다.
  */
 import { SCH3_ITEMS } from '../transfer-return.js';
@@ -62,7 +63,8 @@ export function efileMissing(S) {
     (S.amounts.sch3 || []).forEach((r, i) => {
       const it = SCH3_ITEMS.find((x) => x.key === r.key);
       if (!it?.need || !(Number(digits(r.amount)) > 0)) return;
-      if (blank(r.vendor)) add(`amounts.sch3.${i}.vendor`, `부표3 「${it.label}」 거래상대방`);
+      if (digits(r.bizNo).length !== 10) add(`amounts.sch3.${i}.bizNo`, `부표3 「${it.label}」 사업자등록번호`);
+      if (blank(r.payDate)) add(`amounts.sch3.${i}.payDate`, `부표3 「${it.label}」 지급일`);
       if (blank(r.evidence)) add(`amounts.sch3.${i}.evidence`, `부표3 「${it.label}」 증빙종류`);
     });
   }

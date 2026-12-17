@@ -13,7 +13,7 @@
  */
 
 import {
-  buildTransferReturn, checkRrn, maskRrn, formatRrn,
+  buildTransferReturn, checkRrn, checkBizNo, maskRrn, formatRrn,
   FILING_TYPES, ASSET_KINDS, ACQ_TYPES, SCH3_ITEMS, EVIDENCE_CODES, LTD_CODES,
 } from '../../core/transfer-return.js';
 import {
@@ -26,7 +26,7 @@ import {
 import { efileMissing, isEfileRequired } from '../../core/efile/efile-required.js';
 import { ctaOptionsFor } from '../../core/cta-reductions.js';
 import { REDUCTION_CODES } from '../../core/efile/reduction-codes.js';
-import { buildBjdIndex, parseAddress, decodeBjdTable } from '../../core/efile/bjd-address.js';
+import { buildBjdIndex, parseAddress, decodeBjdTable, searchBjd } from '../../core/efile/bjd-address.js';
 import { BJD_DATA, BJD_SOURCE } from '../../core/efile/bjd-table.js';
 import {
   emptyBox, hasCaseContent, upsertCase, removeCase, listCases, readBox, boxToText, BOX_KIND,
@@ -123,14 +123,15 @@ const SECTIONS = [
     { p: 'filing.eFile', label: '홈택스 전자신고로 제출 (본인 직접 신고면 전자신고세액공제 2만원)', type: 'check', wide: true },
     { p: 'filing.burdenGift', label: '부담부증여의 채무 인수분 (예정신고기한이 3개월)', type: 'check', wide: true },
   ] },
-  { title: '② 신고인 (양도인)', note: '주민등록번호는 가려서 표시됩니다. 「보기」를 누르면 잠깐 확인할 수 있습니다.', fields: [
+  { title: '② 신고인 (양도인)', note: '주민등록번호를 넣으면 바로 아래에 형식·검증번호가 맞는지 보입니다.', fields: [
     { p: 'taxpayer.name', label: '성명', type: 'text' },
     { p: 'taxpayer.rrn', label: '주민등록번호', type: 'rrn' },
     { p: 'taxpayer.phone', label: '전화번호', type: 'text', mode: 'tel' },
-    { p: 'taxpayer.email', label: '전자우편주소 (선택)', type: 'text' },
-    { p: 'taxpayer.address', label: '주소 (신고서에 적을 주소 전체)', type: 'text', wide: true },
-    { p: 'taxpayer.foreigner', label: '외국인', type: 'check' },
-    { p: 'taxpayer.nonResident', label: '비거주자', type: 'check' },
+    { p: 'taxpayer.address', label: '주소 — 주민등록상 주소 전체 (적으면 전자신고용 법정동코드를 찾아 넣습니다)', type: 'text', wide: true },
+    { p: 'efile.taxpayerAddr', type: 'addrbox', which: 'taxpayer', wide: true },
+    { p: 'taxpayer.email', label: '전자우편주소', type: 'text', fold: 'more' },
+    { p: 'taxpayer.foreigner', label: '외국인', type: 'check', fold: 'more' },
+    { p: 'taxpayer.nonResident', label: '비거주자', type: 'check', fold: 'more' },
   ] },
   { title: '③ 양수인 (매수인)', note: '공동 매수면 「양수인 추가」로 사람마다 지분을 적습니다. 법인이면 사업자등록번호 10자리를 적습니다.', custom: 'buyers' },
   { title: '④ 양도자산 · 거래일', fields: [
@@ -139,13 +140,13 @@ const SECTIONS = [
     { p: 'asset.acquireDate', label: '취득일', type: 'date' },
     { p: 'asset.saleCause', label: '양도 원인', type: 'select', options: ['매매', '수용', '협의매수', '교환', '공매', '경매', '부담부증여', '기타'].map((v) => ({ value: v, label: v })) },
     { p: 'asset.acquireCause', label: '취득 원인', type: 'select', options: ['매매', '상속', '증여', '신축', '분양', '경매', '교환', '기타'].map((v) => ({ value: v, label: v })) },
-    { p: 'asset.unregistered', label: '미등기 양도 (70% · 공제·비과세 배제)', type: 'check', show: () => !['분양권', '입주권'].includes(S.asset.kind) },
-    { p: 'asset.address', label: '소재지 (신고서에 적을 주소 전체)', type: 'text', wide: true },
-    { p: 'asset.regNo', label: '부동산고유번호 14자리 (등기사항증명서 오른쪽 위)', type: 'text', mode: 'numeric' },
+    { p: 'asset.address', label: '소재지 — 판 부동산의 주소 전체 (적으면 전자신고용 법정동코드를 찾아 넣습니다)', type: 'text', wide: true },
+    { p: 'efile.assetAddr', type: 'addrbox', which: 'asset', wide: true },
     { p: 'asset.landArea', label: '토지 총면적 ㎡', type: 'num' },
     { p: 'asset.bldgArea', label: '건물 총면적 ㎡', type: 'num' },
-    { p: 'asset.shareNum', label: '양도 지분 — 분자', type: 'int' },
-    { p: 'asset.shareDen', label: '양도 지분 — 분모', type: 'int' },
+    { p: 'asset.shareNum', p2: 'asset.shareDen', label: '양도 지분', type: 'share' },
+    { p: 'asset.unregistered', label: '미등기 양도 (70% · 공제·비과세 배제)', type: 'check', fold: 'more', show: () => !['분양권', '입주권'].includes(S.asset.kind) },
+    { p: 'asset.regNo', label: '부동산고유번호 14자리 (등기사항증명서 오른쪽 위 — 신고서·파일에 꼭 필요하지는 않음)', type: 'text', mode: 'numeric', fold: 'more' },
   ] },
   { title: '⑤ 양도가액 · 취득가액 · 필요경비', note: '금액은 신고인의 지분에 해당하는 금액을 원 단위로 적습니다.', fields: [
     { p: 'amounts.salePrice', label: '양도가액 (실제 판 금액)', type: 'money' },
@@ -238,25 +239,13 @@ const SECTIONS = [
     { p: 'agent.birth', label: '생년월일 8자리 (관리번호가 없을 때만)', type: 'text', mode: 'numeric' },
     { p: 'agent.phone', label: '전화번호', type: 'text', mode: 'tel' },
   ] },
-  { title: '⑨ 전자신고 파일에만 필요한 값', pre: 'addrFill', note: '홈택스 파일 변환신고에 올릴 파일을 만들 때만 씁니다. ②의 주소와 ④의 소재지를 적으면 법정동코드·지번·아파트 동호가 아래 칸에 자동으로 채워집니다(비어 있는 칸만). 법정동코드는 「행정표준코드관리시스템(code.go.kr)」의 법정동코드 조회에서 찾는 10자리 숫자입니다.', fields: [
+  { title: '⑨ 전자신고 파일에만 필요한 값', note: '홈택스 파일 변환신고에 올릴 파일을 만들 때만 씁니다. 주소의 법정동코드·지번은 ②·④의 주소 칸 바로 아래에서 채웁니다.', fields: [
     { p: 'efile.userId', label: '홈택스 사용자 ID (파일을 올릴 때 로그인하는 ID)', type: 'text' },
     { p: 'efile.variant', label: '세율별내역(03) 줄 구성', type: 'select', options: [
       { value: 'office', label: '기본 — 실무 프로그램 견본과 같은 구성' }, { value: 'spec', label: '대체 — 파일설명서 본문 해석 구성' }] },
-    { p: 'efile.taxpayerAddr.bjdCode', label: '신고인 주소 — 법정동코드 10자리', type: 'text', mode: 'numeric' },
-    { p: 'efile.taxpayerAddr.lot', label: '신고인 주소 — 지번 (예: 77-6)', type: 'text' },
-    { p: 'efile.taxpayerAddr.aptName', label: '신고인 주소 — 아파트(건물)명', type: 'text' },
-    { p: 'efile.taxpayerAddr.aptDong', label: '신고인 주소 — 동', type: 'text' },
-    { p: 'efile.taxpayerAddr.aptHo', label: '신고인 주소 — 호', type: 'text' },
-    { p: 'efile.taxpayerAddr.mountain', label: '신고인 주소 지번이 「산」', type: 'check' },
-    { p: 'efile.assetAddr.bjdCode', label: '양도자산 — 법정동코드 10자리', type: 'text', mode: 'numeric' },
-    { p: 'efile.assetAddr.lot', label: '양도자산 — 지번 (예: 77-6)', type: 'text' },
-    { p: 'efile.assetAddr.aptName', label: '양도자산 — 아파트(건물)명', type: 'text' },
-    { p: 'efile.assetAddr.aptDong', label: '양도자산 — 동', type: 'text' },
-    { p: 'efile.assetAddr.aptHo', label: '양도자산 — 호', type: 'text' },
-    { p: 'efile.assetAddr.mountain', label: '양도자산 지번이 「산」', type: 'check' },
-    { p: 'efile.saleReg.cause', label: '양도 — 등기원인', type: 'select', options: opt(REG_CAUSES) },
-    { p: 'efile.acqReg.purpose', label: '취득 — 등기목적', type: 'select', options: opt(REG_PURPOSES) },
-    { p: 'efile.acqReg.cause', label: '취득 — 등기원인', type: 'select', options: opt(REG_CAUSES), show: () => S.efile.acqReg.purpose !== 'A1ZZAZ' },
+    { p: 'efile.saleReg.cause', label: '양도 — 등기원인', type: 'select', options: opt(REG_CAUSES), fold: 'reg' },
+    { p: 'efile.acqReg.purpose', label: '취득 — 등기목적', type: 'select', options: opt(REG_PURPOSES), fold: 'reg' },
+    { p: 'efile.acqReg.cause', label: '취득 — 등기원인', type: 'select', options: opt(REG_CAUSES), fold: 'reg', show: () => S.efile.acqReg.purpose !== 'A1ZZAZ' },
     { p: 'efile.stdKind', label: '기준시가의 건물 종류 (환산취득가액일 때)', type: 'select', show: notActual, options: [
       { value: '', label: '자동 (주택 → 개별·공동주택가격, 그 외 → 일반건물)' }, { value: 'house', label: '개별·공동주택가격' },
       { value: 'general', label: '일반건물' }, { value: 'officetel', label: '오피스텔·상업용 건물' }] },
@@ -278,9 +267,11 @@ const moneyText = (v) => { const r = moneyRaw(v); if (r === '' ) return ''; if (
 const STAR = '<span class="req" title="전자신고 파일에 꼭 필요한 칸">*</span>';
 
 function fieldHtml(f) {
+  if (f.type === 'addrbox') return addrBoxHtml(f.which);
   const v = get(S, f.p);
   const id = `f_${f.p.replace(/\./g, '_')}`;
   const cls = f.wide ? ' class="wide"' : '';
+  if (f.type === 'share') return `<div${cls}><label for="${id}">${esc(f.label)} <span class="tr-hint">(혼자 가진 것이면 1 / 1)</span></label>${shareHtml(f.p, f.p2, id)}</div>`;
   if (f.type === 'check') {
     return `<div${cls}><label class="tr-chk"><input type="checkbox" id="${id}" data-p="${f.p}" data-t="check"${v ? ' checked' : ''}> ${esc(f.label)}</label></div>`;
   }
@@ -290,7 +281,7 @@ function fieldHtml(f) {
   } else if (f.type === 'date') {
     input = `<input type="date" id="${id}" data-p="${f.p}" data-t="date" value="${esc(v)}" min="1950-01-01" max="2099-12-31">`;
   } else if (f.type === 'rrn') {
-    input = `<input type="text" id="${id}" data-p="${f.p}" data-t="rrn" value="${esc(v)}" inputmode="numeric" maxlength="14" placeholder="13자리" ${SAFE}>`;
+    input = `<input type="text" id="${id}" data-p="${f.p}" data-t="rrn" value="${esc(v)}" inputmode="numeric" maxlength="14" placeholder="13자리" ${SAFE}>${idStatusHtml(f.p, v, 'rrn')}`;
   } else if (f.type === 'money') {
     input = `<input type="text" id="${id}" data-p="${f.p}" data-t="money" value="${esc(moneyText(v))}" inputmode="numeric" ${SAFE}>`;
   } else {
@@ -299,20 +290,48 @@ function fieldHtml(f) {
   return `<div${cls}><label for="${id}">${esc(f.label)}${isEfileRequired(f.p) ? STAR : ''}</label>${input}</div>`;
 }
 
+/** 지분 한 칸: [분자] / [분모] */
+function shareHtml(pNum, pDen, id = '') {
+  const box = (p, ph, lab) => `<input type="text"${lab && id ? ` id="${id}"` : ''} data-p="${p}" data-t="int" value="${esc(get(S, p) ?? '')}" inputmode="numeric" placeholder="${ph}" aria-label="${lab}" ${SAFE}>`;
+  return `<div class="share">${box(pNum, '1', '지분 분자')}<span>/</span>${box(pDen, '1', '지분 분모')}</div>`;
+}
+
+/**
+ * 주민등록번호·사업자등록번호를 넣는 대로 형식·검증번호를 보여 준다.
+ * kind: 'rrn' 주민(외국인)번호만, 'person' 13자리는 주민번호 · 10자리는 사업자번호, 'biz' 사업자번호만
+ */
+function idStatus(v, kind) {
+  const d = String(v ?? '').replace(/\D/g, '');
+  if (!d) return { cls: '', text: '' };
+  const biz = kind === 'biz' || (kind === 'person' && d.length === 10);
+  const need = biz ? 10 : 13;
+  if (d.length < need || (kind === 'person' && d.length > 10 && d.length < 13)) {
+    return { cls: 'wait', text: `숫자 ${d.length}자리 — ${kind === 'person' ? '주민번호 13자리 또는 사업자번호 10자리' : `${need}자리`}를 넣어 주세요.` };
+  }
+  const r = biz ? checkBizNo(d) : checkRrn(d);
+  if (!r.ok) return { cls: 'ng', text: `✗ ${biz ? '사업자등록번호' : '주민등록번호'}: ${r.reason}` };
+  if (r.checksumOk) return { cls: 'ok', text: `✔ ${biz ? '사업자등록번호' : (Number(d[6]) >= 5 && Number(d[6]) <= 8 ? '외국인등록번호' : '주민등록번호')} 형식과 검증번호가 맞습니다.` };
+  return biz
+    ? { cls: 'ng', text: '⚠ 사업자등록번호 검증번호가 맞지 않습니다. 사업자등록증과 다시 대조해 주세요.' }
+    : { cls: 'warn', text: '⚠ 검증번호(마지막 자리)가 계산과 다릅니다. 2020년 10월 이후 새로 받은 번호는 원래 맞지 않을 수 있으니, 주민등록증과 대조만 해 주세요.' };
+}
+function idStatusHtml(p, v, kind) {
+  const st = idStatus(v, kind);
+  return `<div class="id-st ${st.cls}" data-id-st="${esc(p)}" data-kind="${kind}" aria-live="polite">${esc(st.text)}</div>`;
+}
+
 function buyersHtml() {
   return `<div id="buyers">${S.buyers.map((b, i) => `
     <div class="tr-row buyer">
       <div><label>성명(상호)${STAR}</label><input type="text" data-p="buyers.${i}.name" data-t="text" value="${esc(b.name)}" ${SAFE}></div>
-      <div><label>주민등록번호 · 사업자번호${STAR}</label><input type="text" data-p="buyers.${i}.rrn" data-t="rrn" value="${esc(b.rrn)}" inputmode="numeric" maxlength="14" ${SAFE}></div>
-      <div><label>지분 분자</label><input type="text" data-p="buyers.${i}.shareNum" data-t="int" value="${esc(b.shareNum)}" inputmode="numeric" ${SAFE}></div>
-      <div><label>지분 분모</label><input type="text" data-p="buyers.${i}.shareDen" data-t="int" value="${esc(b.shareDen)}" inputmode="numeric" ${SAFE}></div>
+      <div><label>주민등록번호 · 사업자번호${STAR}</label><input type="text" data-p="buyers.${i}.rrn" data-t="rrn" value="${esc(b.rrn)}" inputmode="numeric" maxlength="14" ${SAFE}>${idStatusHtml(`buyers.${i}.rrn`, b.rrn, 'person')}</div>
+      <div><label>양수 지분 <span class="tr-hint">(혼자 사면 1/1)</span></label>${shareHtml(`buyers.${i}.shareNum`, `buyers.${i}.shareDen`)}</div>
       <div><label>양도인과의 관계</label><select data-p="buyers.${i}.relation" data-t="select">${opt(BUYER_RELATIONS).map((o) => `<option value="${o.value}"${b.relation === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>
       <button type="button" class="btn-del" data-del-buyer="${i}"${S.buyers.length < 2 ? ' disabled' : ''}>삭제</button>
     </div>`).join('')}</div>
     <button type="button" class="btn-sub" id="addBuyer" style="margin-top:10px">＋ 양수인 추가</button>`;
 }
 
-const SHADE = '음영 칸 — 적지 않음';
 const SHADE_TIP = '이 항목(매입가액·취득세·등록면허세 등)은 신고서 서식에서 사업자번호·지급일·증빙 칸이 음영이라 입력하지 않습니다. 지급금액(과 상호, 선택)만 적으세요.';
 function sch3Html() {
   const actual = S.amounts.acqType === 'actual';
@@ -320,7 +339,7 @@ function sch3Html() {
   return `<div style="margin-top:14px">
     <b style="font-size:14.5px;color:#123a54">부표 3 — 취득가액 및 필요경비 명세</b>
     <p class="tr-note">${actual
-      ? '실지거래가액이면 여기 적은 금액이 취득가액(111~141)과 기타 필요경비(260~291)가 됩니다. 법무사비용·중개수수료·자본적 지출처럼 <b>거래상대방을 적는 항목</b>은 상호·사업자번호·지급일·증빙을 함께 적습니다. 매입가액·취득세처럼 서식에서 음영인 항목은 사업자번호·지급일·증빙 칸이 잠겨 있으니(「음영 칸」 표시) 금액만 적으면 됩니다. 증빙이 있는 금액만 넣으세요.'
+      ? '실지거래가액이면 여기 적은 금액이 취득가액(111~141)과 기타 필요경비(260~291)가 됩니다. <b>매입가액·취득세·등록면허세</b>처럼 서식에서 음영인 항목은 <b>금액만</b> 적습니다. 법무사비용·중개수수료·자본적 지출처럼 영수증이 있는 항목은 <b>사업자등록번호·지급일·증빙종류</b>를 함께 적습니다(전자신고 파일 필수). 거래상대방 상호는 적어 두면 좋지만 비워도 파일은 만들어집니다. 항목을 바꾸면 적을 칸이 함께 바뀝니다.'
       : '환산취득가액·매매사례가액·감정가액이면 필요경비는 <b>개산공제(취득 당시 기준시가의 3%)</b>로 계산하므로 아래 금액은 쓰지 않습니다. 다만 환산취득가액은 자본적 지출·양도비 합계가 더 크면 그 금액을 씁니다.'}</p>
     <div id="sch3">${S.amounts.sch3.map((r, i) => {
     const it = SCH3_ITEMS.find((x) => x.key === r.key) || SCH3_ITEMS[0];
@@ -328,33 +347,69 @@ function sch3Html() {
     return `<div class="tr-row exp">
         <div><label>항목 (구분코드)</label><select data-p="amounts.sch3.${i}.key" data-t="select" data-rerender="1">${items.replace(`value="${it.key}"`, `value="${it.key}" selected`)}</select></div>
         <div><label>지급금액</label><input type="text" data-p="amounts.sch3.${i}.amount" data-t="money" value="${esc(moneyText(r.amount))}" inputmode="numeric" ${SAFE}></div>
-        <div><label>거래상대방 상호${need ? (actual ? STAR : '') : ' (선택)'}</label><input type="text" data-p="amounts.sch3.${i}.vendor" data-t="text" value="${esc(r.vendor || '')}" ${SAFE}></div>
-        <div><label>사업자등록번호</label><input type="text" data-p="amounts.sch3.${i}.bizNo" data-t="text" value="${esc(need ? (r.bizNo || '') : '')}" inputmode="numeric" ${need ? '' : `disabled placeholder="${SHADE}" title="${SHADE_TIP}"`} ${SAFE}></div>
-        <div><label>지급일</label><input type="date" data-p="amounts.sch3.${i}.payDate" data-t="date" value="${esc(need ? (r.payDate || '') : '')}" ${need ? '' : `disabled title="${SHADE_TIP}"`}></div>
-        <div><label>증빙종류${need && actual ? STAR : ''}</label><select data-p="amounts.sch3.${i}.evidence" data-t="select" ${need ? '' : `disabled title="${SHADE_TIP}"`}><option value="">${need ? '선택' : SHADE}</option>${opt(EVIDENCE_CODES).map((o) => `<option value="${o.value}"${String(r.evidence) === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>
+        <div><label>거래상대방 상호 <span class="tr-hint">(${need ? '권장' : '선택'})</span></label><input type="text" data-p="amounts.sch3.${i}.vendor" data-t="text" value="${esc(r.vendor || '')}" ${SAFE}></div>
+        ${need ? `<div><label>사업자등록번호${actual ? STAR : ''}</label><input type="text" data-p="amounts.sch3.${i}.bizNo" data-t="text" value="${esc(r.bizNo || '')}" inputmode="numeric" maxlength="12" placeholder="10자리" ${SAFE}>${idStatusHtml(`amounts.sch3.${i}.bizNo`, r.bizNo, 'biz')}</div>
+        <div><label>지급일${actual ? STAR : ''}</label><input type="date" data-p="amounts.sch3.${i}.payDate" data-t="date" value="${esc(r.payDate || '')}" min="1950-01-01" max="2099-12-31"></div>
+        <div><label>증빙종류${actual ? STAR : ''}</label><select data-p="amounts.sch3.${i}.evidence" data-t="select"><option value="">선택</option>${opt(EVIDENCE_CODES).map((o) => `<option value="${o.value}"${String(r.evidence) === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>`
+    : `<div class="shade-note" title="${SHADE_TIP}">이 항목은 <b>금액만</b> 적습니다 — 서식에서 사업자번호·지급일·증빙 칸이 음영입니다.</div>`}
         <button type="button" class="btn-del" data-del-exp="${i}">삭제</button>
       </div>`;
   }).join('')}</div>
     <button type="button" class="btn-sub" id="addExp" style="margin-top:10px">＋ 항목 추가</button></div>`;
 }
 
-function addrFillHtml() {
+const bjdQuery = { taxpayer: '', asset: '' };
+/** 동 이름으로 찾기 결과 (화면 안 코드표에서만 찾는다) */
+function bjdResultsHtml(which) {
+  const q = bjdQuery[which];
+  if (String(q).trim().length < 2) return '';
+  const rows = searchBjd(bjdIndex(), q, 12);
+  if (!rows.length) return '<p class="tr-note">찾는 동·리가 없습니다. 「분당 정자」처럼 시·구 이름을 함께 넣거나 철자를 확인해 보세요.</p>';
+  return `<div class="bjd-list">${rows.map((r) => `<button type="button" class="btn-sub" data-bjd-pick="${which}" data-code="${r.code}">${esc(r.name)} <small>${r.code}</small></button>`).join('')}</div>`;
+}
+
+/**
+ * 주소 칸 바로 아래 — 전자신고 파일에 들어가는 법정동코드·지번·아파트 동호
+ * (주소 글자를 읽어 자동으로 채우고, 못 찾으면 동 이름으로 찾아 고르게 한다)
+ */
+function addrBoxHtml(which) {
   const ix = bjdIndex();
-  const line = (k) => (addrMsg[k] ? `<div class="tr-note addr-msg ${addrMsg[k].startsWith('✔') ? 'ok' : 'ng'}">${esc(addrMsg[k])}</div>` : '');
-  return `<div class="addr-fill">
-    ${ix ? `<button type="button" class="btn-sub" data-addr-fill="taxpayer">② 주소로 다시 채우기</button>
-      <button type="button" class="btn-sub" data-addr-fill="asset">④ 소재지로 다시 채우기</button>
-      <span class="tr-note">코드표: ${esc(BJD_SOURCE?.source || '')}${BJD_SOURCE?.asOf ? ` (${esc(BJD_SOURCE.asOf)} 기준)` : ''} · 폐지된 동 제외</span>`
-    : '<p class="tr-note">법정동코드표가 아직 실려 있지 않아 자동 채우기를 쓸 수 없습니다. 코드는 직접 넣어 주세요.</p>'}
-    ${line('taxpayer')}${line('asset')}</div>`;
+  const a = which === 'taxpayer' ? S.efile.taxpayerAddr : S.efile.assetAddr;
+  const base = which === 'taxpayer' ? 'efile.taxpayerAddr' : 'efile.assetAddr';
+  const code = digitsOnly(a.bjdCode);
+  const name = code.length === 10 && ix ? ix.nameOf.get(code) : '';
+  const text = which === 'taxpayer' ? S.taxpayer.address : S.asset.address;
+  let head;
+  if (addrMsg[which] && addrMsg[which].startsWith('✗')) head = `<div class="addr-msg ng">${esc(addrMsg[which])} — 아래 「동 이름으로 찾기」에서 골라 주세요.${code.length === 10 ? ` (지금 들어 있는 코드: ${code}${name ? ` ${esc(name)}` : ''})` : ''}</div>`;
+  else if (code.length === 10) head = `<div class="addr-msg ok">✔ 법정동: <b>${esc(name || '(코드표에 없는 코드 — 직접 넣은 값)')}</b> · 코드 ${code}${addrMsg[which] && addrMsg[which].startsWith('✔') && addrMsg[which].includes(' — ') ? ` <span class="tr-hint">${esc(addrMsg[which].split(' — ').slice(1).join(' — '))}</span>` : ''}</div>`;
+  else head = `<div class="addr-msg">${String(text || '').trim() ? '주소에서 법정동을 아직 찾지 못했습니다. 아래에서 동 이름으로 찾아 고르세요.' : '위 주소를 적으면 법정동코드를 자동으로 찾습니다.'}</div>`;
+  const f = (k, label, extra = {}) => fieldHtml({ p: `${base}.${k}`, label, type: 'text', ...extra });
+  const codeOpen = code.length !== 10 && String(text || '').trim() && !ix;
+  return `<div class="wide addr-box" data-addr-box="${which}">
+    <div class="addr-title">전자신고용 주소 코드${STAR}</div>
+    ${head}
+    ${ix ? `<div class="bjd-find"><label for="bjdq_${which}">동 이름으로 찾기</label>
+      <input type="search" id="bjdq_${which}" data-bjd-q="${which}" value="${esc(bjdQuery[which])}" placeholder="예: 정자동 · 분당 정자 · 구이면 두현리" ${SAFE}>
+      <div data-bjd-res="${which}">${bjdResultsHtml(which)}</div></div>` : '<p class="tr-note">법정동코드표가 실려 있지 않아 자동으로 찾을 수 없습니다. 아래 「코드 직접 넣기」에 넣어 주세요.</p>'}
+    <div class="tr-grid">
+      ${f('lot', '지번 (예: 77-6)')}
+      ${f('aptName', '아파트(건물)명')}
+      ${f('aptDong', '동')}
+      ${f('aptHo', '호')}
+      ${fieldHtml({ p: `${base}.mountain`, label: '지번이 「산」으로 시작', type: 'check' })}
+    </div>
+    <details class="tr-more" data-fold="code-${which}"${codeOpen || foldOpen.has(`code-${which}`) ? ' open' : ''}><summary>법정동코드 직접 넣기 · 고치기</summary>
+      <div class="tr-grid">${f('bjdCode', '법정동코드 10자리 (행정표준코드관리시스템 code.go.kr)', { mode: 'numeric' })}</div></details>
+    ${ix ? `<p class="tr-note">코드표: ${esc(BJD_SOURCE?.source || '')}${BJD_SOURCE?.asOf ? ` (${esc(BJD_SOURCE.asOf)} 기준)` : ''} · 폐지된 동 제외 · 이 화면 안에서만 찾고 밖으로 보내지 않습니다.</p>` : ''}
+  </div>`;
 }
 
 const digitsOnly = (v) => String(v ?? '').replace(/\D/g, '');
 /**
- * ②의 주소 · ④의 소재지 글자를 읽어 ⑨의 법정동코드·지번·아파트 칸을 채운다.
- * onlyEmpty 면 이미 코드가 들어 있는 경우 건드리지 않는다(직접 고친 값을 지키려고).
+ * ②의 주소 · ④의 소재지 글자를 읽어 그 아래 전자신고용 법정동코드·지번·아파트 칸을 채운다.
+ * onlyEmpty 면 이미 코드가 들어 있는 경우 건드리지 않는다. 주소를 고치면(기본) 새 주소로 다시 채운다.
  */
-function fillAddr(which, onlyEmpty) {
+function fillAddr(which, onlyEmpty = false) {
   const text = which === 'taxpayer' ? S.taxpayer.address : S.asset.address;
   const dst = which === 'taxpayer' ? S.efile.taxpayerAddr : S.efile.assetAddr;
   const label = which === 'taxpayer' ? '신고인 주소' : '양도자산 소재지';
@@ -362,10 +417,8 @@ function fillAddr(which, onlyEmpty) {
   if (!ix || !String(text || '').trim()) return false;
   if (onlyEmpty && digitsOnly(dst.bjdCode).length === 10) return false;
   const r = parseAddress(text, ix);
-  const put = (k, v) => { if (v !== '' && v != null && (!onlyEmpty || String(dst[k] ?? '').trim() === '')) dst[k] = v; };
-  if (r.bjdCode) dst.bjdCode = r.bjdCode;
-  if (r.lot) { put('lot', r.lot); if (!onlyEmpty || dst.lot === r.lot) dst.mountain = !!r.mountain; }
-  put('aptName', r.aptName); put('aptDong', r.aptDong); put('aptHo', r.aptHo);
+  // 법정동을 찾으면 주소가 바뀐 것이므로 지번·아파트 칸도 새 주소로 바꾼다 (못 찾으면 있던 값은 그대로 둔다)
+  if (r.bjdCode) Object.assign(dst, { bjdCode: r.bjdCode, lot: r.lot || '', mountain: !!r.mountain, aptName: r.aptName || '', aptDong: r.aptDong || '', aptHo: r.aptHo || '' });
   addrMsg[which] = r.bjdCode
     ? `✔ ${label}: ${r.bjdName} → ${r.bjdCode}${r.lot ? ` · 지번 ${r.mountain ? '산 ' : ''}${r.lot}` : ''}${r.aptDong || r.aptHo ? ` · ${r.aptDong ? `${r.aptDong}동 ` : ''}${r.aptHo ? `${r.aptHo}호` : ''}` : ''}${r.msg ? ` — ${r.msg}` : ''}`
     : `✗ ${label}: ${r.msg}${r.candidates ? ` 후보: ${r.candidates.join(' / ')}` : ''}`;
@@ -374,12 +427,39 @@ function fillAddr(which, onlyEmpty) {
   return true;
 }
 
+/** 접어 두는 칸 묶음 — 사용자가 연 묶음은 다시 그려도 열린 채로 둔다 */
+const foldOpen = new Set();
+const regSummary = () => {
+  const c = (k) => REG_CAUSES[k]?.label ?? REG_CAUSES[k] ?? k;
+  const pu = (k) => String(REG_PURPOSES[k]?.label ?? REG_PURPOSES[k] ?? k).replace(/ \(.*\)$/, '');
+  const acq = S.efile.acqReg.purpose === 'A1ZZAZ' ? pu('A1ZZAZ') : `${pu(S.efile.acqReg.purpose)} · ${c(S.efile.acqReg.cause)}`;
+  return `양도 ${c(S.efile.saleReg.cause)} / 취득 ${acq}`;
+};
+const FOLDS = {
+  more: { title: (n) => `선택 입력 ${n}칸 — 해당할 때만 펼쳐서 적으세요`, open: (fs) => fs.some((f) => { const v = get(S, f.p); return v === true || (typeof v === 'string' && v.trim() !== ''); }) },
+  reg: { title: () => `등기원인 코드: ${regSummary()} — ④의 양도·취득 원인으로 자동으로 정해집니다. 등기부와 다를 때만 펼쳐서 고치세요.`,
+    open: (fs) => { const miss = new Set(efileMissing(S).map((m) => m.p)); return fs.some((f) => miss.has(f.p)); } },
+};
+
+function fieldsHtml(secKey, fields) {
+  const shown = fields.filter((f) => !f.show || f.show());
+  const main = shown.filter((f) => !f.fold);
+  let out = main.length ? `<div class="tr-grid">${main.map(fieldHtml).join('')}</div>` : '';
+  for (const [k, def] of Object.entries(FOLDS)) {
+    const fs = shown.filter((f) => f.fold === k);
+    if (!fs.length) continue;
+    const id = `${secKey}-${k}`;
+    out += `<details class="tr-more" data-fold="${id}"${foldOpen.has(id) || def.open(fs) ? ' open' : ''}><summary>${esc(def.title(fs.length))}</summary>
+      <div class="tr-grid">${fs.map(fieldHtml).join('')}</div></details>`;
+  }
+  return out;
+}
+
 function renderForm() {
   $('#trForm').innerHTML = `<p class="tr-note"><span class="req">*</span> 표시는 홈택스 전자신고 파일을 만들 때 꼭 채워야 하는 칸입니다. 비어 있는 칸은 결과의 「전자신고 파일」 탭에서 한눈에 볼 수 있습니다.</p>`
-    + SECTIONS.filter((s) => !s.show || s.show()).map((s) => `
+    + SECTIONS.filter((s) => !s.show || s.show()).map((s, si) => `
     <div class="tr-sec"><h2>${esc(s.title)}</h2>${s.note ? `<p class="tr-note">${esc(s.note)}</p>` : ''}
-      ${s.pre === 'addrFill' ? addrFillHtml() : ''}
-      ${s.fields ? `<div class="tr-grid">${s.fields.filter((f) => !f.show || f.show()).map(fieldHtml).join('')}</div>` : ''}
+      ${s.fields ? fieldsHtml(s.title.slice(0, 1) + si, s.fields) : ''}
       ${s.custom === 'buyers' ? buyersHtml() : ''}${s.custom === 'sch3' ? sch3Html() : ''}
     </div>`).join('');
 }
@@ -392,6 +472,12 @@ const RERENDER = new Set(['filing.type', 'filing.byAgent', 'asset.kind', 'amount
 
 function onInput(e) {
   const el = e.target;
+  if (el.dataset.bjdQ) {   // 동 이름으로 찾기 — 결과만 바꾼다 (입력 화면 전체를 다시 그리지 않는다)
+    bjdQuery[el.dataset.bjdQ] = el.value;
+    const box = $(`#trForm [data-bjd-res="${el.dataset.bjdQ}"]`);
+    if (box) box.innerHTML = bjdResultsHtml(el.dataset.bjdQ);
+    return;
+  }
   const p = el.dataset.p;
   if (!p) return;
   const t = el.dataset.t;
@@ -410,9 +496,13 @@ function onInput(e) {
   }
   dirty = true;
   resetResult(true);
+  const st = $(`#trForm [data-id-st="${CSS.escape(p)}"]`);
+  if (st) { const r = idStatus(v, st.dataset.kind); st.className = `id-st ${r.cls}`; st.textContent = r.text; }
   if (e.type === 'change' && (p === 'taxpayer.address' || p === 'asset.address')) {
-    if (fillAddr(p === 'taxpayer.address' ? 'taxpayer' : 'asset', true)) { rerenderKeepingFocus(p); return; }
+    fillAddr(p === 'taxpayer.address' ? 'taxpayer' : 'asset');
+    rerenderKeepingFocus(p); return;
   }
+  if (e.type === 'change' && /^efile\.(taxpayerAddr|assetAddr)\.bjdCode$/.test(p)) { addrMsg[p.includes('taxpayer') ? 'taxpayer' : 'asset'] = ''; rerenderKeepingFocus(p); return; }
   if (e.type === 'change' && (RERENDER.has(p) || el.dataset.rerender)) rerenderKeepingFocus(p);
 }
 
@@ -719,6 +809,7 @@ function showTab(tab) {
 function gotoField(p) {
   const n = $(`#trForm [data-p="${CSS.escape(p)}"]`);
   if (!n) return;
+  for (let d = n.closest('details'); d; d = d.parentElement?.closest('details')) { d.open = true; if (d.dataset.fold) foldOpen.add(d.dataset.fold); }
   n.scrollIntoView({ behavior: 'smooth', block: 'center' });
   n.focus({ preventScroll: true });
   n.classList.add('need-fill');
@@ -1031,12 +1122,17 @@ function renderCases() {
     : `<p class="tr-note" style="margin-top:6px">${nCase ? '찾는 건이 없습니다.' : '아직 신고 건이 없습니다. 상담 기록에서 「신고서 작성」을 누르거나 「＋ 새 신고 건」으로 시작하세요.'}</p>`;
   el.innerHTML = `<div class="box-head"><h2>📁 양도세 보관함</h2>
       <div class="tr-tools" style="margin:6px 0 4px">
-        <button type="button" class="btn-sub" data-box="open">📂 보관함 열기</button>
-        <button type="button" class="btn-sub" data-box="create">＋ 새 보관함 만들기</button>
+        <button type="button" class="btn-sub" data-box="open" title="PC에 저장해 둔 보관함 파일(.yangdo)을 엽니다">📂 보관함 열기</button>
+        <button type="button" class="btn-sub" data-box="create" title="처음 한 번, 빈 보관함 파일을 새로 만듭니다">＋ 새 보관함 만들기</button>
         <button type="button" class="btn-primary" data-box="save" style="padding:8px 16px">💾 보관함에 저장</button>
       </div>
       <p class="tr-note box-status">${boxStatus()}</p>
       <p class="box-msg" id="boxMsg">${esc(lastMsg)}</p></div>
+    <ul class="box-guide box-btn-guide">
+      <li><b>📂 보관함 열기</b> — 평소에는 이것. 전에 저장해 둔 보관함 파일(.yangdo)을 PC에서 골라 엽니다.</li>
+      <li><b>＋ 새 보관함 만들기</b> — 처음 한 번만. 비어 있는 보관함 파일을 새로 만들어 PC에 저장할 곳을 정합니다.</li>
+      <li><b>💾 보관함에 저장</b> — 지금 연 보관함 파일에 상담 기록·신고 건을 저장합니다.</li>
+    </ul>
     <ul class="box-guide">
       <li><b>상담 기록</b> — 계산기로 계산해서 고객에게 안내한 금액. 고객 이름·메모와 함께 남습니다.</li>
       <li><b>신고 건</b> — 인적사항까지 넣어 신고서·전자신고 파일을 만든 건.</li>
@@ -1302,6 +1398,7 @@ function fillDemo() {
   resetResult(false);
   const records = S.records;
   S = blank(); S.records = records;
+  addrMsg = { taxpayer: '', asset: '' };
   Object.assign(S.taxpayer, { name: '가상양도인', rrn: fakeRrn('700230', 1, '00000'), phone: '0200000000', address: '서울특별시 종로구 가상로 1 (가상동)' });
   Object.assign(S.agent, { name: '가상세무사', bizNo: '0000000000', mgmtNo: 'T00000', phone: '0200000000' });
   S.buyers = [{ name: '가상양수인', rrn: fakeRrn('800230', 2, '00000'), shareNum: 1, shareDen: 1, relation: 'ZA' }];
@@ -1328,9 +1425,17 @@ function init() {
   const form = $('#trForm');
   form.addEventListener('input', onInput);
   form.addEventListener('change', onInput);
+  form.addEventListener('toggle', (e) => { const d = e.target; if (d.dataset?.fold) { if (d.open) foldOpen.add(d.dataset.fold); else foldOpen.delete(d.dataset.fold); } }, true);
   form.addEventListener('click', (e) => {
     const t = e.target;
-    if (t.dataset.addrFill) { fillAddr(t.dataset.addrFill, false); renderForm(); }
+    const pick = t.closest('[data-bjd-pick]');
+    if (pick) {
+      const w = pick.dataset.bjdPick;
+      (w === 'taxpayer' ? S.efile.taxpayerAddr : S.efile.assetAddr).bjdCode = pick.dataset.code;
+      addrMsg[w] = `✔ 동 이름으로 찾아 골랐습니다`; bjdQuery[w] = '';
+      dirty = true; resetResult(true); renderForm();
+      const lot = $(`#trForm [data-p="efile.${w}Addr.lot"]`); if (lot) lot.focus();
+    }
     else if (t.id === 'addBuyer') { S.buyers.push({ name: '', rrn: '', shareNum: 1, shareDen: 1, relation: 'ZA' }); dirty = true; resetResult(true); renderForm(); }
     else if (t.dataset.delBuyer !== undefined) { S.buyers.splice(Number(t.dataset.delBuyer), 1); dirty = true; resetResult(true); renderForm(); }
     else if (t.id === 'addExp') { S.amounts.sch3.push({ key: 'capRepair', amount: '' }); dirty = true; resetResult(true); renderForm(); }

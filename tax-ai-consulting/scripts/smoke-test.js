@@ -176,6 +176,16 @@ for (const spec of PAGES) {
       const reqs = [];
       page.on('request', (r) => { if (!r.url().startsWith(base) && !/^(blob|data):/.test(r.url())) reqs.push(r.url()); });
       await page.click('#demoBtn');
+      // 입력 화면 정리(2026-12-17): 주민번호 검증 표시 · 주소 칸 아래 법정동 찾기 · 지분 한 칸 · 음영 항목 안내 · 등기원인 접기
+      const rrnSt = await page.getAttribute('#trForm [data-id-st="taxpayer.rrn"]', 'class').catch(() => '');
+      if (!/\b(ok|warn)\b/.test(rrnSt || '')) note(spec.html, `주민번호 검증 표시가 나오지 않음 (${rrnSt})`);
+      await page.fill('#bjdq_asset', '사직동');
+      await page.waitForTimeout(150);
+      if (!(await page.locator('#trForm [data-bjd-res="asset"] [data-bjd-pick]').count())) note(spec.html, '동 이름으로 찾기 결과가 나오지 않음');
+      await page.fill('#bjdq_asset', '');
+      if (!(await page.locator('#trForm .share [data-p="asset.shareDen"]').count())) note(spec.html, '지분 칸(분자/분모 한 칸)이 없음');
+      if (!(await page.locator('#trForm .shade-note').count())) note(spec.html, '부표3 음영 항목(매입가액 등) 안내가 없음');
+      if (await page.locator('#trForm details[data-fold$="-reg"][open]').count()) note(spec.html, '등기원인 코드 묶음이 처음부터 펼쳐져 있음');
       await page.click('#calcBtn');
       await page.waitForTimeout(300);
       const head = await page.textContent('#trResult .result-headline').catch(() => '');

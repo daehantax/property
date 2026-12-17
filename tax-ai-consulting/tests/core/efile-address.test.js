@@ -4,7 +4,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { efileMissing, isEfileRequired } from '../../src/core/efile/efile-required.js';
-import { buildBjdIndex, parseAddress, encodeBjdTable, decodeBjdTable } from '../../src/core/efile/bjd-address.js';
+import { buildBjdIndex, parseAddress, encodeBjdTable, decodeBjdTable, searchBjd } from '../../src/core/efile/bjd-address.js';
+import { checkBizNo } from '../../src/core/transfer-return.js';
 import { buildTransferReturn } from '../../src/core/transfer-return.js';
 import { buildTransferEfile } from '../../src/core/efile/transfer-efile.js';
 import { bookCase } from './transfer-return.fixtures.js';
@@ -61,7 +62,7 @@ describe('전자신고 파일 필수 칸 점검', () => {
     taxpayer: { name: '가상양도인', rrn: '7002301000005', phone: '0200000000' },
     buyers: [{ name: '가상양수인', rrn: '8001011000003' }],
     asset: { saleDate: '2026-11-20', acquireDate: '2019-06-03', landArea: '', bldgArea: '84.97' },
-    amounts: { acqType: 'actual', sch3: [{ key: 'buyPrice', amount: '300000000' }, { key: 'acqLegalFee', amount: '1000000', vendor: '가상법무사', evidence: '1' }] },
+    amounts: { acqType: 'actual', sch3: [{ key: 'buyPrice', amount: '300000000' }, { key: 'acqLegalFee', amount: '1000000', vendor: '가상법무사', bizNo: '1234567891', payDate: '2019-06-03', evidence: '1' }] },
     efile: { userId: 'virtualuser', taxpayerAddr: { bjdCode: '1111010100' }, assetAddr: { bjdCode: '1111011900', lot: '77-6' },
       saleReg: { cause: '0055' }, acqReg: { purpose: 'A1ZZCZ', cause: '0055' } },
   });
@@ -72,9 +73,10 @@ describe('전자신고 파일 필수 칸 점검', () => {
     S.efile.assetAddr.lot = '칠십칠';
     S.asset.bldgArea = '';
     S.buyers[0].rrn = '';
-    S.amounts.sch3[1].vendor = '';
+    S.amounts.sch3[1].vendor = ''; // 상호는 필수가 아니다
+    S.amounts.sch3[1].payDate = '';
     expect(efileMissing(S).map((m) => m.p)).toEqual([
-      'efile.taxpayerAddr.bjdCode', 'efile.assetAddr.lot', 'asset.landArea', 'buyers.0.rrn', 'amounts.sch3.1.vendor']);
+      'efile.taxpayerAddr.bjdCode', 'efile.assetAddr.lot', 'asset.landArea', 'buyers.0.rrn', 'amounts.sch3.1.payDate']);
   });
   it('소유권보존은 취득 등기원인을 묻지 않고, 환산취득가액은 부표3 거래상대방을 묻지 않는다', () => {
     const S = full();
@@ -101,5 +103,60 @@ describe('전자신고 파일 필수 칸 점검', () => {
     const ef2 = { ...efile, taxpayerAddr: { bjdCode: '' } };
     expect(efileMissing({ ...S, efile: ef2 }).map((m) => m.p)).toContain('efile.taxpayerAddr.bjdCode');
     expect(buildTransferEfile({ ret, input, efile: ef2 }).errors.join()).toContain('법정동코드');
+  });
+});
+
+describe('동 이름으로 찾기 (화면 안 코드표만)', () => {
+  it('낱말을 모두 포함한 법정동을 동 단위부터 보여 준다', () => {
+    expect(searchBjd(IX, '정자동')).toEqual([{ code: '4113510300', name: '경기도 성남시 분당구 정자동' }]);
+    expect(searchBjd(IX, '태평리').map((r) => r.code).sort()).toEqual(['4167025021', '4182025021']);
+    expect(searchBjd(IX, '가평 태평리').map((r) => r.code)).toEqual(['4182025021']);
+  });
+  it('구 이름으로 찾으면 그 구의 동들이 나온다(구 코드는 신고에 못 쓰므로 빼고)', () => {
+    expect(searchBjd(IX, '분당구').map((r) => r.code).sort()).toEqual(['4113510300', '4113510900']);
+  });
+  it('마지막 낱말이 동 이름 앞부분과 맞는 것이 먼저', () => {
+    expect(searchBjd(IX, '고산')[0].code).toBe('5011025022');
+  });
+  it('한 글자나 빈 값은 찾지 않는다', () => {
+    expect(searchBjd(IX, '동')).toEqual([]);
+    expect(searchBjd(IX, '  ')).toEqual([]);
+    expect(searchBjd(null, '정자동')).toEqual([]);
+  });
+});
+
+describe('사업자등록번호 검증번호', () => {
+  it('검증번호가 맞는 번호와 틀린 번호', () => {
+    // 가상 번호: 앞 9자리로 검증번호를 계산해 만든다
+    const make = (nine) => {
+      const w = [1, 3, 7, 1, 3, 7, 1, 3, 5];
+      let s = w.reduce((a, x, i) => a + x * Number(nine[i]), 0) + Math.floor((Number(nine[8]) * 5) / 10);
+      return nine + ((10 - (s % 10)) % 10);
+    };
+    const ok = make('123456789');
+    expect(checkBizNo(ok)).toEqual({ ok: true, checksumOk: true, reason: '' });
+    expect(checkBizNo(`${ok.slice(0, 3)}-${ok.slice(3, 5)}-${ok.slice(5)}`).checksumOk).toBe(true);
+    const bad = ok.slice(0, 9) + ((Number(ok[9]) + 1) % 10);
+    expect(checkBizNo(bad).checksumOk).toBe(false);
+    expect(checkBizNo('12345').ok).toBe(false);
+  });
+});
+
+describe('부표3 상호는 비워도 파일이 만들어진다', () => {
+  const efile = { userId: 'virtualuser', writtenDate: '2026-12-01', taxpayerAddr: { bjdCode: '1111010100', lot: '1' },
+    assetAddr: { bjdCode: '1111011900', lot: '77-6' }, saleReg: { purpose: 'A1ZZCZ', cause: '0055' }, acqReg: { purpose: 'A1ZZCZ', cause: '0055' } };
+  const withFee = (row) => bookCase({ amounts: { acqType: 'actual', sch3: [{ key: 'buyPrice', amount: 300_000_000 }, { key: 'acqLegalFee', amount: 1_000_000, ...row }] } });
+  it('상호가 없으면 경고만 하고 파일을 만든다', () => {
+    const input = withFee({ vendor: '', bizNo: '1234567891', payDate: '2019-06-03', evidence: '01' });
+    const out = buildTransferEfile({ ret: buildTransferReturn(input), input, efile });
+    expect(out.errors).toEqual([]);
+    expect(out.warnings.join()).toContain('상호');
+  });
+  it('사업자번호·지급일·증빙이 없으면 막는다', () => {
+    const input = withFee({ vendor: '가상법무사', bizNo: '', payDate: '', evidence: '' });
+    const errs = buildTransferEfile({ ret: buildTransferReturn(input), input, efile }).errors.join();
+    expect(errs).toContain('사업자');
+    expect(errs).toContain('지급');
+    expect(errs).toContain('증빙');
   });
 });
