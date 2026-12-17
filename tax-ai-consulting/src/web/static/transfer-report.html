@@ -10,6 +10,8 @@
      분석 도구 등 외부 스크립트가 끼어들어 입력값을 빼낼 수 없다. (구글 드라이브 저장은 2026-12-17 석제 님 결정으로 뺐다)
   3) 입력값은 브라우저 저장소(localStorage·쿠키)에 남기지 않는다. 탭을 닫으면 사라진다.
   4) 주소(URL)에 입력값을 싣지 않는다. 다른 사이트로 이동할 때 출처도 보내지 않는다 (no-referrer).
+  5) 「주소 검색(카카오)」은 이 페이지가 아니라 별도 작은 창(address-search.html)에서 연다. 그 창에는 아무 값도 넘기지 않고,
+     사용자가 그 창에서 친 검색어만 카카오로 간다. 고른 결과(법정동코드·주소·건물명)만 이 창으로 돌려받는다. (2026-12-17 석제 님 결정)
 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
 <meta name="referrer" content="no-referrer">
@@ -81,6 +83,8 @@
   .addr-box { margin: 8px 0 4px; padding: 10px 14px 12px; background: #f6f9fc; border: 1px solid #d6e4ee; border-radius: 10px; }
   .addr-title { font-weight: 700; color: #123a54; font-size: 13.5px; }
   .addr-msg { margin: 4px 0 6px; font-size: 13.5px; color: #555; } .addr-msg.ok { color: #1e7e45; } .addr-msg.ng { color: #b03a2e; }
+  .kakao-find { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 4px; }
+  .kakao-find .tr-hint { font-size: 12.5px; color: #5f7180; }
   .bjd-find label { font-size: 12.5px; margin: 6px 0 3px; }
   .bjd-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .bjd-list .btn-sub { font-size: 12.5px; padding: 5px 9px; } .bjd-list small { color: #6b7c8a; margin-left: 4px; }

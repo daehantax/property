@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { efileMissing, isEfileRequired } from '../../src/core/efile/efile-required.js';
-import { buildBjdIndex, parseAddress, encodeBjdTable, decodeBjdTable, searchBjd } from '../../src/core/efile/bjd-address.js';
+import { buildBjdIndex, parseAddress, encodeBjdTable, decodeBjdTable, searchBjd, pickFromKakao } from '../../src/core/efile/bjd-address.js';
 import { checkBizNo } from '../../src/core/transfer-return.js';
 import { buildTransferReturn } from '../../src/core/transfer-return.js';
 import { buildTransferEfile } from '../../src/core/efile/transfer-efile.js';
@@ -158,5 +158,35 @@ describe('부표3 상호는 비워도 파일이 만들어진다', () => {
     expect(errs).toContain('사업자');
     expect(errs).toContain('지급');
     expect(errs).toContain('증빙');
+  });
+});
+
+describe('카카오 주소 검색 결과 → 전자신고용 주소 칸', () => {
+  const base = { bcode: '4113510300', roadAddress: '경기도 성남시 분당구 가상로 166', jibunAddress: '경기도 성남시 분당구 정자동 77-6',
+    buildingName: '가상아파트', apartment: 'Y', zonecode: '13529', bname: '정자동' };
+  it('bcode를 그대로 쓰고 지번은 지번 주소 끝에서 읽는다', () => {
+    expect(pickFromKakao(base, IX)).toMatchObject({ ok: true, bjdCode: '4113510300', bjdName: '경기도 성남시 분당구 정자동',
+      lot: '77-6', mountain: false, aptName: '가상아파트', zonecode: '13529',
+      address: '경기도 성남시 분당구 가상로 166 (정자동, 가상아파트)' });
+  });
+  it('산 지번 · 아파트가 아니면 건물명을 아파트명 칸에 넣지 않는다 · 도로명 없으면 지번 주소', () => {
+    const r = pickFromKakao({ ...base, roadAddress: '', jibunAddress: '세종특별자치시 어진동 산 12-3', apartment: 'N', buildingName: '가상빌딩', bcode: '3611011000' }, IX);
+    expect(r).toMatchObject({ lot: '12-3', mountain: true, aptName: '', address: '세종특별자치시 어진동 산 12-3 가상빌딩' });
+  });
+  it('지번 주소가 비면 자동 매핑 지번을 쓰고, 둘 다 없으면 지번을 적으라고 알린다', () => {
+    expect(pickFromKakao({ ...base, jibunAddress: '', autoJibunAddress: '경기도 성남시 분당구 정자동 5' }).lot).toBe('5');
+    const r = pickFromKakao({ ...base, jibunAddress: '', autoJibunAddress: '' });
+    expect(r.ok).toBe(true); expect(r.lot).toBe(''); expect(r.msg).toContain('지번');
+  });
+  it('다른 창에서 온 값이므로 이상한 값은 받지 않는다', () => {
+    expect(pickFromKakao({ ...base, bcode: '41135' }).ok).toBe(false);
+    expect(pickFromKakao({ ...base, bcode: 4113510300 }).ok).toBe(false);
+    expect(pickFromKakao(null).ok).toBe(false);
+    expect(pickFromKakao({ ...base, zonecode: '<b>' }).zonecode).toBe('');
+    expect(pickFromKakao({ ...base, roadAddress: 'x'.repeat(500) }).address.length).toBeLessThan(260);
+  });
+  it('채운 주소에 동·호를 덧붙여도 같은 법정동으로 다시 읽힌다', () => {
+    const r = pickFromKakao(base, IX);
+    expect(parseAddress(`${r.address} 105동 1005호`, IX)).toMatchObject({ ok: true, bjdCode: '4113510300', aptDong: '105', aptHo: '1005' });
   });
 });
