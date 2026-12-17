@@ -221,6 +221,8 @@ for (const spec of PAGES) {
       // 「신고서 · 전자신고 파일 만들기」 한 번에 파일까지 (2026-12-17 석제 님 요청)
       const fname = await page.getAttribute('#efileLink', 'download').catch(() => null);
       if (!/^\d{8}C116300\.01$/.test(fname || '')) note(spec.html, `전자신고 파일이 함께 만들어지지 않음 (${await page.textContent('#efileBox').catch(() => '')})`);
+      // 신고서(법정 서식) PDF 저장 버튼이 전자신고 파일 내려받기 옆에 있어야 한다 (2026-12-17 석제 님 요청)
+      if (!(await page.locator('#efileBox .ef-actions #efileLink + #printFull').count())) note(spec.html, '신고서 PDF 저장 버튼이 전자신고 파일 옆에 없음');
       // 빈 칸이 있으면 빨간 상자에 무엇이 빠졌는지 나오고, 누르면 그 칸으로 간다
       await page.fill('#trForm [data-p="taxpayer.phone"]', '');
       await page.click('#calcBtn');

@@ -761,6 +761,10 @@ function buildEfileNow(ret, input) {
   if (!ret.form) return { ok: false, errors: [], warnings: [] };
   try { return buildTransferEfile({ ret, input, efile: input.efile }); } catch (e) { return { ok: false, errors: [e.message], warnings: [] }; }
 }
+/** 신고서(별지 제84호서식 · 부표 1 · 부표 3) PDF 저장 버튼 — 브라우저 인쇄 창의 「PDF로 저장」을 쓴다 */
+const PDF_NOTE = '<p class="tr-note ef-pdf-note">📄 신고서 PDF: 본표·부표 1·부표 3 세 장이 한 파일로 나옵니다. 인쇄 창의 대상(프린터)을 <b>「PDF로 저장」</b>으로 고르고 저장을 누르세요.</p>';
+const pdfButtons = (primary) => `<button type="button" class="${primary ? 'btn-primary' : 'btn-sub'} ef-pdf" id="printFull">📄 신고서 PDF 저장</button>
+  <button type="button" class="btn-sub ef-pdf" id="printMasked" title="보관·고객 확인용">주민번호 가린 PDF</button>`;
 function efileBlock(ret, ef) {
   const list = (arr, cls) => arr.map((t) => `<li class="${cls}">${esc(t)}</li>`).join('');
   const retErr = (ret.checks || []).filter((c) => c.level === 'error').map((c) => c.msg);
@@ -780,6 +784,7 @@ function efileBlock(ret, ef) {
       ${fileErr.length ? `<div class="ef-bad-g">전자신고 파일 규격 오류</div><ul>${list(fileErr, '')}</ul>` : ''}
       ${hidden ? '<p class="ef-bad-foot">빈 칸을 채우고 다시 누르면 나머지 항목도 확인합니다.</p>' : ''}
       ${(ef.warnings || []).length ? `<ul class="chk-list">${list(ef.warnings, 'warn')}</ul>` : ''}
+      ${ret.form ? `<div class="ef-actions ef-bad-pdf"><span>전자신고 파일과 상관없이 신고서는 지금 내려받을 수 있습니다:</span>${pdfButtons(false)}</div>${PDF_NOTE}` : ''}
     </div>`;
   }
   if (lastFileUrl) URL.revokeObjectURL(lastFileUrl);
@@ -792,10 +797,14 @@ function efileBlock(ret, ef) {
     : '';
   const desc = describeTransferEfile(ef.bytes);
   return `<div class="ef-good" id="efileBox">
-      <div class="ef-good-h">✔ 전자신고 파일이 준비됐습니다</div>
-      <a class="btn-primary ef-dl" id="efileLink" href="${lastFileUrl}" download="${esc(ef.fileName)}">⬇ ${esc(ef.fileName)} 내려받기</a>
+      <div class="ef-good-h">✔ 신고서와 전자신고 파일이 준비됐습니다</div>
+      <div class="ef-actions">
+        <a class="btn-primary ef-dl" id="efileLink" href="${lastFileUrl}" download="${esc(ef.fileName)}">⬇ 전자신고 파일 <small>${esc(ef.fileName)}</small></a>
+        ${pdfButtons(true)}
+      </div>
+      ${PDF_NOTE}
       <ol class="ef-steps">
-        <li>파일 이름은 바꾸지 말고 <code>C:\\ERSDATA</code> 폴더에 둡니다.</li>
+        <li>전자신고 파일은 이름을 바꾸지 말고 <code>C:\\ERSDATA</code> 폴더에 둡니다.</li>
         <li>홈택스 → 세금신고 → 양도소득세 → <b>파일 변환신고</b>에 올리면 형식검증 → 내용검증을 합니다.</li>
         <li>홈택스가 보여 주는 과세표준·세액이 위 금액과 같은지 보고 <b>「제출」은 직접</b> 누릅니다.</li>
       </ol>
@@ -855,11 +864,6 @@ function renderResult() {
         <button type="button" data-tab="submit">기한 · 제출 안내</button>
         <button type="button" data-tab="local">지방소득세 (위택스)</button>
       </div>
-      <div class="tr-tools" id="printTools">
-        <button type="button" class="btn-primary" id="printFull">📄 신고서 PDF 저장 · 인쇄 (세무서 제출용)</button>
-        <button type="button" class="btn-sub" id="printMasked">📄 주민번호 뒷자리 가리고 저장 (보관·고객 확인용)</button>
-        <p class="tr-note" style="flex-basis:100%">신고서·부표 1·부표 3이 한 번에 나옵니다. 인쇄 창의 대상을 <b>「PDF로 저장」</b>으로 고르면 PDF 파일이 됩니다.</p>
-      </div>
     </div>
     <div id="trSheets">
       <div class="tr-pane" data-pane="main"></div>
@@ -880,7 +884,6 @@ function paintMain() {
 function showTab(tab) {
   document.querySelectorAll('#trTabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   document.querySelectorAll('#trSheets .tr-pane').forEach((p) => { p.hidden = p.dataset.pane !== tab; });
-  $('#printTools').hidden = !['main', 'sch1', 'sch3'].includes(tab);
 }
 
 /** 비어 있는 필수 칸으로 이동 */
