@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  주소 검색 전용 작은 창 (2026-12-17 석제 님 결정: 카카오 우편번호 서비스)
+  - 신고서 화면(transfer-report.html)은 주민등록번호를 다뤄 외부 통신을 전부 막는다. 그래서 카카오 스크립트는 이 창에서만 연다.
+  - 이 창에는 신고서의 이름·주민번호 등 아무 값도 넘어오지 않는다. 카카오로 가는 것은 사용자가 이 창 검색칸에 친 주소 글자뿐이다.
+  - 고른 결과(법정동코드·도로명/지번 주소·건물명·우편번호)만 같은 사이트의 신고서 창으로 돌려보내고 닫는다.
+  - 허용하는 외부 주소: 카카오 우편번호 스크립트(t1.kakaocdn.net, 예전 주소 t1.daumcdn.net)와 검색 화면(postcode.map.kakao.com, 예전 postcode.map.daum.net)뿐.
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://t1.kakaocdn.net https://t1.daumcdn.net; frame-src https://postcode.map.kakao.com https://postcode.map.daum.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://t1.kakaocdn.net https://t1.daumcdn.net; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>주소 검색 (카카오 우편번호)</title>
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Malgun Gothic", sans-serif; }
+  body { display: flex; flex-direction: column; }
+  .as-head { padding: 10px 14px; background: #eaf2f8; border-bottom: 1px solid #aed6f1; font-size: 13px; color: #1b4f72; line-height: 1.6; }
+  .as-head b { color: #123a54; }
+  #asMsg { padding: 10px 14px; font-size: 14px; color: #7e5109; }
+  #asMsg:empty { display: none; }
+  #asWrap { flex: 1; min-height: 420px; }
+</style>
+</head>
+<body>
+  <div class="as-head"><b>주소 검색 (카카오 우편번호 서비스)</b><br>
+    도로명·건물명·지번으로 찾아 고르면 신고서 주소와 법정동코드·지번이 채워집니다.
+    이 창의 검색어만 카카오로 가고, 신고서의 이름·주민번호는 이 창에 없습니다.</div>
+  <div id="asMsg"></div>
+  <div id="asWrap"></div>
+  <script src="address-search.js"></script>
+</body>
+</html>

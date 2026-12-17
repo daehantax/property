@@ -170,6 +170,38 @@ function finish(index, m, parts) {
 }
 
 /**
+ * 카카오(다음) 우편번호 검색에서 고른 주소 → 전자신고용 주소 칸.
+ * 카카오가 돌려주는 bcode(법정동·법정리 코드 10자리)를 그대로 쓰고, 지번은 지번 주소 끝에서 읽는다.
+ * 들어온 값은 다른 창에서 온 것이므로 문자열만 받아 길이를 자르고, 코드는 10자리 숫자만 받는다.
+ * @param {object} data 카카오 oncomplete 값 중 일부 { bcode, roadAddress, jibunAddress, autoJibunAddress, buildingName, apartment, zonecode, bname }
+ * @param {object|null} index buildBjdIndex 결과 (있으면 코드표 이름을 붙인다)
+ */
+export function pickFromKakao(data, index = null) {
+  const str = (v, n = 200) => (typeof v === 'string' ? norm(v).slice(0, n) : '');
+  const d = data && typeof data === 'object' ? data : {};
+  const bcode = str(d.bcode, 20);
+  if (!/^\d{10}$/.test(bcode)) return { ok: false, msg: '카카오 주소 검색 결과에 법정동코드가 없습니다. 「동 이름으로 찾기」를 써 주세요.' };
+  const road = str(d.roadAddress);
+  const jibun = str(d.jibunAddress) || str(d.autoJibunAddress);
+  const building = str(d.buildingName, 60);
+  const bname = str(d.bname, 40);
+  // 지번: 지번 주소 맨 끝 「532」「77-6」「산 12-3」
+  const lm = jibun.match(/(?:^|\s)(산\s?)?(\d{1,4}(?:-\d{1,4})?)$/);
+  const lot = lm ? lm[2] : '';
+  const mountain = !!(lm && lm[1]);
+  // 신고서 주소 칸: 도로명 주소(법정동·건물명) — 없으면 지번 주소
+  const extra = [bname, building].filter(Boolean).join(', ');
+  const address = road ? `${road}${extra ? ` (${extra})` : ''}` : (jibun ? `${jibun}${building ? ` ${building}` : ''}` : '');
+  const name = index ? index.nameOf.get(bcode) || '' : '';
+  return {
+    ok: true, bjdCode: bcode, bjdName: name, lot, mountain, address,
+    aptName: d.apartment === 'Y' ? building : '',
+    zonecode: /^\d{5}$/.test(str(d.zonecode, 10)) ? str(d.zonecode, 10) : '',
+    msg: lot ? '' : '지번을 받지 못했습니다. 등기사항증명서의 지번을 적어 주세요.',
+  };
+}
+
+/**
  * 화면에 싣는 압축 코드표를 풀어 [코드, 전체 이름] 목록으로 만든다.
  * 형식: 시·군·구마다 한 줄 「앞5자리=시군구 이름;뒤5자리=읍면동(리) 이름;…」 (이름 앞 ! = 전체 이름)
  */

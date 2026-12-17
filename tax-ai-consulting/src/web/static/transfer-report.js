@@ -26,7 +26,7 @@ import {
 import { efileMissing, isEfileRequired } from '../../core/efile/efile-required.js';
 import { ctaOptionsFor } from '../../core/cta-reductions.js';
 import { REDUCTION_CODES } from '../../core/efile/reduction-codes.js';
-import { buildBjdIndex, parseAddress, decodeBjdTable, searchBjd } from '../../core/efile/bjd-address.js';
+import { buildBjdIndex, parseAddress, decodeBjdTable, searchBjd, pickFromKakao } from '../../core/efile/bjd-address.js';
 import { BJD_DATA, BJD_SOURCE } from '../../core/efile/bjd-table.js';
 import {
   emptyBox, hasCaseContent, upsertCase, removeCase, listCases, readBox, boxToText, BOX_KIND,
@@ -388,7 +388,9 @@ function addrBoxHtml(which) {
   return `<div class="wide addr-box" data-addr-box="${which}">
     <div class="addr-title">전자신고용 주소 코드${STAR}</div>
     ${head}
-    ${ix ? `<div class="bjd-find"><label for="bjdq_${which}">동 이름으로 찾기</label>
+    <div class="kakao-find"><button type="button" class="btn-sub" data-kakao-addr="${which}">🔎 주소 검색 (카카오)</button>
+      <span class="tr-hint">새 작은 창에서 도로명·건물명으로 찾아 고르면 주소·법정동코드·지번이 채워집니다. 그 창으로는 검색어만 가고 이름·주민번호는 가지 않습니다.</span></div>
+    ${ix ? `<div class="bjd-find"><label for="bjdq_${which}">또는 동 이름으로 찾기</label>
       <input type="search" id="bjdq_${which}" data-bjd-q="${which}" value="${esc(bjdQuery[which])}" placeholder="예: 정자동 · 분당 정자 · 구이면 두현리" ${SAFE}>
       <div data-bjd-res="${which}">${bjdResultsHtml(which)}</div></div>` : '<p class="tr-note">법정동코드표가 실려 있지 않아 자동으로 찾을 수 없습니다. 아래 「코드 직접 넣기」에 넣어 주세요.</p>'}
     <div class="tr-grid">
@@ -418,13 +420,43 @@ function fillAddr(which, onlyEmpty = false) {
   if (onlyEmpty && digitsOnly(dst.bjdCode).length === 10) return false;
   const r = parseAddress(text, ix);
   // 법정동을 찾으면 주소가 바뀐 것이므로 지번·아파트 칸도 새 주소로 바꾼다 (못 찾으면 있던 값은 그대로 둔다)
-  if (r.bjdCode) Object.assign(dst, { bjdCode: r.bjdCode, lot: r.lot || '', mountain: !!r.mountain, aptName: r.aptName || '', aptDong: r.aptDong || '', aptHo: r.aptHo || '' });
+  if (r.bjdCode) {
+    // 같은 법정동이면 주소 글자에서 못 읽은 칸(도로명 주소의 지번 등)은 이미 들어 있던 값을 지킨다
+    const same = digitsOnly(dst.bjdCode) === r.bjdCode;
+    const keep = (k, v) => (v || (same ? dst[k] || '' : ''));
+    Object.assign(dst, { bjdCode: r.bjdCode, lot: keep('lot', r.lot), mountain: r.lot ? !!r.mountain : (same ? !!dst.mountain : false),
+      aptName: keep('aptName', r.aptName), aptDong: keep('aptDong', r.aptDong), aptHo: keep('aptHo', r.aptHo) });
+    if (same && !r.lot && dst.lot) r.msg = '';
+  }
   addrMsg[which] = r.bjdCode
     ? `✔ ${label}: ${r.bjdName} → ${r.bjdCode}${r.lot ? ` · 지번 ${r.mountain ? '산 ' : ''}${r.lot}` : ''}${r.aptDong || r.aptHo ? ` · ${r.aptDong ? `${r.aptDong}동 ` : ''}${r.aptHo ? `${r.aptHo}호` : ''}` : ''}${r.msg ? ` — ${r.msg}` : ''}`
     : `✗ ${label}: ${r.msg}${r.candidates ? ` 후보: ${r.candidates.join(' / ')}` : ''}`;
   dirty = true;
   resetResult(true);
   return true;
+}
+
+/** 카카오 주소 검색 작은 창 (address-search.html) — 이 창에는 아무 값도 넘기지 않고, 고른 결과만 돌려받는다 */
+let addrWin = null;
+function openKakaoAddr(which) {
+  addrWin = window.open(`address-search.html#${which}`, 'kakaoAddr', 'width=520,height=660');
+  if (!addrWin) msg('주소 검색 창이 열리지 않았습니다. 브라우저의 팝업 차단을 이 사이트에서 풀어 주세요.');
+  else addrWin.focus();
+}
+function onKakaoAddr(e) {
+  if (e.origin !== location.origin || !addrWin || e.source !== addrWin || !e.data || e.data.type !== 'kakao-addr') return;
+  const which = e.data.which;
+  if (which !== 'taxpayer' && which !== 'asset') return;
+  const r = pickFromKakao(e.data.pick, bjdIndex());
+  const label = which === 'taxpayer' ? '신고인 주소' : '양도자산 소재지';
+  if (!r.ok) { addrMsg[which] = `✗ ${label}: ${r.msg}`; renderForm(); return; }
+  const dst = which === 'taxpayer' ? S.efile.taxpayerAddr : S.efile.assetAddr;
+  if (which === 'taxpayer') S.taxpayer.address = r.address; else S.asset.address = r.address;
+  Object.assign(dst, { bjdCode: r.bjdCode, lot: r.lot, mountain: r.mountain, aptName: r.aptName || dst.aptName || '' });
+  addrMsg[which] = `✔ 카카오 주소 검색으로 골랐습니다 — ${r.lot ? `지번 ${r.mountain ? '산 ' : ''}${r.lot}` : r.msg}${r.aptName ? ' · 동·호를 적어 주세요' : ''}`;
+  dirty = true; resetResult(true); renderForm();
+  const next = $(`#trForm [data-p="efile.${which}Addr.${r.aptName ? 'aptDong' : 'lot'}"]`); if (next) next.focus();
+  msg(`${label}를 카카오 주소 검색 결과로 채웠습니다. 상세주소(동·호)는 주소 칸 끝에 덧붙여 주세요.`);
 }
 
 /** 접어 두는 칸 묶음 — 사용자가 연 묶음은 다시 그려도 열린 채로 둔다 */
@@ -1420,6 +1452,7 @@ function fillDemo() {
 // ── 시작 ────────────────────────────────────────────────────────────────────
 function init() {
   if (EMBED) initEmbed();
+  window.addEventListener('message', onKakaoAddr);
   renderForm();
   renderRecords();
   const form = $('#trForm');
@@ -1429,7 +1462,9 @@ function init() {
   form.addEventListener('click', (e) => {
     const t = e.target;
     const pick = t.closest('[data-bjd-pick]');
-    if (pick) {
+    const kk = t.closest('[data-kakao-addr]');
+    if (kk) openKakaoAddr(kk.dataset.kakaoAddr);
+    else if (pick) {
       const w = pick.dataset.bjdPick;
       (w === 'taxpayer' ? S.efile.taxpayerAddr : S.efile.assetAddr).bjdCode = pick.dataset.code;
       addrMsg[w] = `✔ 동 이름으로 찾아 골랐습니다`; bjdQuery[w] = '';
