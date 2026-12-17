@@ -222,6 +222,19 @@ export function maskRrn(rrn) {
 }
 export const formatRrn = (rrn) => { const d = digits(rrn); return d.length === 13 ? `${d.slice(0, 6)}-${d.slice(6)}` : d; };
 
+/**
+ * 사업자등록번호 10자리 검증번호 확인 (국세청 공개 산식: 가중치 1,3,7,1,3,7,1,3,5)
+ * @returns {{ ok:boolean, checksumOk:boolean, reason:string }}
+ */
+export function checkBizNo(no) {
+  const d = digits(no);
+  if (d.length !== 10) return { ok: false, checksumOk: false, reason: '10자리가 아닙니다' };
+  const w = [1, 3, 7, 1, 3, 7, 1, 3, 5];
+  let sum = w.reduce((a, x, i) => a + x * Number(d[i]), 0);
+  sum += Math.floor((Number(d[8]) * 5) / 10);
+  return { ok: true, checksumOk: (10 - (sum % 10)) % 10 === Number(d[9]), reason: '' };
+}
+
 // ── 신고·납부기한 ────────────────────────────────────────────────────────────
 
 /**
@@ -753,7 +766,7 @@ export function buildTransferReturn(input) {
     note('warn', 'convertedPenaltyBase', '신축 후 5년 이내에 양도하면서 환산취득가액·감정가액을 쓰면 그 금액의 5% 가산세가 있습니다. 가산세 대상 금액을 입력하세요.');
   }
   for (const r of sch3.rows) {
-    if (acqType === 'actual' && r.need && !r.vendor) note('warn', `sch3.${r.key}`, `부표3 「${r.label}」: 거래상대방 상호(성명)·지급일·증빙종류를 적어야 합니다.`);
+    if (acqType === 'actual' && r.need && (r.bizNo.length !== 10 || !r.payDate || !r.evidence)) note('warn', `sch3.${r.key}`, `부표3 「${r.label}」: 사업자등록번호·지급일·증빙종류를 적어야 합니다(전자신고 필수).`);
   }
 
   // ── 엔진 대조 (같은 해 다른 양도·소득금액 감면이 없을 때) ──

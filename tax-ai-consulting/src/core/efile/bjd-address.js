@@ -44,6 +44,27 @@ export function buildBjdIndex(rows) {
   return { full, tail, nameOf };
 }
 
+/**
+ * 동 이름으로 찾기 — 낱말을 모두 포함한 법정동(읍·면·동·리)을 돌려준다. 화면 안의 코드표만 쓴다(밖으로 묻지 않음).
+ * @param {ReturnType<typeof buildBjdIndex>} index
+ * @param {string} query 예: 「정자동」「분당 정자」「구이면 두현리」
+ * @param {number} [limit=12]
+ * @returns {{ code:string, name:string }[]} 이름이 짧은(동 단위) 것부터
+ */
+export function searchBjd(index, query, limit = 12) {
+  const words = norm(query).split(' ').filter(Boolean);
+  if (!index || !words.length || words.join('').length < 2) return [];
+  const out = [];
+  for (const [name, code] of index.full) {
+    if (words.every((w) => name.includes(w))) out.push({ code, name });
+  }
+  // 마지막 낱말이 이름 끝(동·리)과 딱 맞는 것을 먼저, 그다음 짧은 이름 순
+  const last = words[words.length - 1];
+  const tailHit = (n) => (n.split(' ').pop().startsWith(last) ? 0 : 1);
+  out.sort((a, b) => tailHit(a.name) - tailHit(b.name) || a.name.split(' ').length - b.name.split(' ').length || a.name.localeCompare(b.name, 'ko'));
+  return out.slice(0, limit);
+}
+
 /** 토큰 줄의 맨 앞에서 가장 길게 맞는 법정동 이름을 찾는다 */
 function matchFrom(index, tokens) {
   const first = tokens[0];
