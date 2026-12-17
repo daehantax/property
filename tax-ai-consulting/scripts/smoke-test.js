@@ -115,6 +115,9 @@ for (const spec of PAGES) {
           }
           // 한 번 입력 → 같은 탭 아래 신고서·전자신고 화면에 그대로 채워지는지 (감면 포함), 다시 계산하면 따라 바뀌는지
           await page.selectOption('#fields [data-name="assetType"]', '토지');
+          // 「⑤ 조특법 감면」 묶음은 처음에 접혀 있으니 펼친 뒤 고른다
+          const ctaGroup = page.locator('#fields .form-group', { has: page.locator('[data-name="ctaKind"]') });
+          if (await ctaGroup.evaluate((g) => g.classList.contains('collapsed'))) await ctaGroup.locator('.sec-toggle').click();
           await page.selectOption('#fields [data-name="ctaKind"]', 'farm8');
           await page.click(spec.btn);
           await page.waitForTimeout(200);
