@@ -29,8 +29,8 @@ export const RECORD_VERSION = 1;
 
 /** 기록 상태 */
 export const RECORD_STATUS = {
-  consult: { label: '상담용', desc: '계산만 해 둔 기록 — 신고 목록에 나오지 않습니다.' },
-  planned: { label: '신고 예정', desc: '이 계산으로 신고하기로 정한 기록 — 신고서 화면 목록 맨 위에 나옵니다.' },
+  consult: { label: '상담만', desc: '계산해서 고객에게 안내만 한 기록' },
+  planned: { label: '신고서 작성 중', desc: '이 계산으로 신고서를 쓰고 있는 기록 (한 번에 하나)' },
   filed: { label: '신고 완료', desc: '홈택스 제출을 마친 기록 — 잠겨서 바꿀 수 없습니다.' },
 };
 
@@ -96,6 +96,15 @@ const plain = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const pad = (n) => String(n).padStart(2, '0');
 const stamp = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
+/** 고객 이름·메모 글자 수 한도, 한 보관함에 담는 계산 기록 수 한도 */
+export const CLIENT_MAX = 30;
+export const MEMO_MAX = 100;
+export const RECORD_MAX = 3000;
+/** 한 줄 글로 다듬는다 (줄바꿈·앞뒤 빈칸 없앰, 글자 수 한도) */
+function cleanText(x, max) {
+  return typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+}
+
 /** 기록 번호 — 무작위(겹치지 않게). 인적사항에서 만들지 않는다. */
 export function newRecordId(rand = Math.random) {
   let s = '';
@@ -128,7 +137,7 @@ export function pickCalcInput(v = {}) {
  * 계산기 결과로 계산 기록을 만든다.
  * @param {object} v       계산기 입력값 (calculators.js collect())
  * @param {object} r       계산 엔진 결과 (calcSaleIncomeTaxDetailed) — transferTax, localTax, total
- * @param {object} [opt]   { memo, now: Date, id }
+ * @param {object} [opt]   { client(고객 이름), memo, now: Date, id }
  */
 export function createRecord(v, r = {}, opt = {}) {
   const now = opt.now instanceof Date ? opt.now : new Date();
@@ -137,7 +146,8 @@ export function createRecord(v, r = {}, opt = {}) {
     v: RECORD_VERSION,
     id: opt.id || newRecordId(),
     createdAt: stamp(now),
-    memo: String(opt.memo || '').slice(0, 60),
+    client: cleanText(opt.client, CLIENT_MAX),
+    memo: cleanText(opt.memo, MEMO_MAX),
     status: 'consult',
     calc: pickCalcInput(v),
     result: {
@@ -188,7 +198,8 @@ export function sanitizeRecord(o) {
     v: RECORD_VERSION,
     id: o.id,
     createdAt: typeof o.createdAt === 'string' ? o.createdAt.slice(0, 16) : '',
-    memo: typeof o.memo === 'string' ? o.memo.slice(0, 60) : '',
+    client: cleanText(o.client, CLIENT_MAX),
+    memo: cleanText(o.memo, MEMO_MAX),
     status: RECORD_STATUS[o.status] ? o.status : 'consult',
     calc: pickCalcInput(o.calc),
     result: { transferTax: Math.max(num(res.transferTax), 0), localTax: Math.max(num(res.localTax), 0), total: Math.max(num(res.total), 0) },
@@ -273,6 +284,47 @@ export function markFiled(list, id, info = {}) {
 export function sortRecords(list) {
   const rank = { planned: 0, consult: 1, filed: 2 };
   return [...list].sort((a, b) => (rank[a.status] - rank[b.status]) || String(b.createdAt).localeCompare(String(a.createdAt)));
+}
+
+/**
+ * 상담 기록을 넣거나 고친다 (계산기의 「상담 기록으로 저장」).
+ *  - 처음 보는 번호면 상담용으로 더한다.
+ *  - 같은 번호가 있으면 고객 이름·메모·계산값을 새로 바꾼다(상태는 그대로). 같은 계산을 두 번 눌러도 한 건만 남는다.
+ *  - 신고 완료 기록은 바꾸지 않는다.
+ * @returns {{list:Array, ok:boolean, added?:boolean, reason?:string}}
+ */
+export function upsertConsultRecord(list, rec) {
+  const i = list.findIndex((r) => r.id === rec.id);
+  if (i < 0) {
+    if (list.length >= RECORD_MAX) return { list, ok: false, reason: `계산 기록이 ${RECORD_MAX}건으로 가득 찼습니다. 오래된 상담 기록을 지우세요.` };
+    return { list: [...list, { ...rec, status: 'consult' }], ok: true, added: true };
+  }
+  const cur = list[i];
+  if (cur.status === 'filed') return { list, ok: false, reason: '이미 신고 완료로 표시한 기록이라 바꿀 수 없습니다.' };
+  const next = { ...cur, client: rec.client, memo: rec.memo, calc: rec.calc, result: rec.result };
+  return { list: list.map((r, k) => (k === i ? next : r)), ok: true, added: false };
+}
+
+/** 상담 기록을 지운다. 신고 완료 기록은 지우지 않는다(신고 이력). */
+export function removeRecord(list, id) {
+  const cur = list.find((r) => r.id === id);
+  if (!cur) return { list, ok: false, reason: '기록을 찾지 못했습니다.' };
+  if (cur.status === 'filed') return { list, ok: false, reason: '신고 완료 기록은 지울 수 없습니다.' };
+  return { list: list.filter((r) => r.id !== id), ok: true };
+}
+
+/**
+ * 상담 기록 목록 — 검색어(고객 이름·메모·계산일·양도일 일부)로 거르고, 계산일 최근 순.
+ * 검색어는 띄어쓰기로 나눠 모두 들어 있는 것만 (예: "홍길동 2026-05").
+ */
+export function listRecords(list, query = '') {
+  const words = String(query).trim().split(/\s+/).filter(Boolean);
+  return [...list]
+    .filter((r) => {
+      const hay = `${r.client || ''} ${r.memo || ''} ${r.createdAt || ''} ${r.calc?.saleDate || ''} ${r.calc?.assetType || ''}`;
+      return words.every((w) => hay.includes(w));
+    })
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
 /** 신고서 화면 목록에 기본으로 보일 기록 (신고 예정만) */

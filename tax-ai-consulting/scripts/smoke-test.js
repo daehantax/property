@@ -115,11 +115,21 @@ for (const spec of PAGES) {
           }
           // 한 번 입력 → 같은 탭 아래 신고서·전자신고 화면에 그대로 채워지는지 (감면 포함), 다시 계산하면 따라 바뀌는지
           await page.selectOption('#fields [data-name="assetType"]', '토지');
+          // 「⑤ 조특법 감면」 묶음은 처음에 접혀 있으니 펼친 뒤 고른다
+          const ctaGroup = page.locator('#fields .form-group', { has: page.locator('[data-name="ctaKind"]') });
+          if (await ctaGroup.evaluate((g) => g.classList.contains('collapsed'))) await ctaGroup.locator('.sec-toggle').click();
           await page.selectOption('#fields [data-name="ctaKind"]', 'farm8');
           await page.click(spec.btn);
           await page.waitForTimeout(200);
-          await page.click('#openReportBtn');
+          // 「상담 기록으로 저장」 → 아래 보관함의 상담 기록 목록에 고객 이름과 함께 들어가는지
+          await page.fill('#recClient', '가상고객');
+          await page.click('#saveConsultBtn');
           const fr = page.frameLocator('#reportFrame');
+          await fr.locator('#trBox').waitFor({ timeout: 8000 });
+          await page.waitForTimeout(500);
+          const boxTxt = await fr.locator('#trBox').textContent().catch(() => '');
+          if (!boxTxt.includes('가상고객') || !boxTxt.includes('상담만')) note(spec.html, '[transfer→보관함] 상담 기록이 고객 이름과 함께 목록에 들어가지 않음');
+          await page.click('#openReportBtn');
           await fr.locator('[data-p="asset.kind"]').waitFor({ timeout: 8000 });
           await page.waitForTimeout(500);
           const got = await fr.locator('[data-p="asset.kind"]').inputValue().catch(() => '');
@@ -161,10 +171,8 @@ for (const spec of PAGES) {
     } else if (spec.report) {
       // 양도세 신고서: 가상 예시 → 신고서 작성 → 전자신고 파일 생성까지, 그리고 개인정보 원칙 점검
       const csp = await page.getAttribute('meta[http-equiv="Content-Security-Policy"]', 'content').catch(() => null);
-      // 통신은 구글 드라이브 저장(사용자가 버튼을 누를 때)에만 허용 — 그 밖의 주소가 connect-src에 있으면 실패
-      const connect = ((csp || '').match(/connect-src ([^;]*)/) || [, ''])[1].trim().split(/\s+/);
-      const allowed = ['https://www.googleapis.com', 'https://accounts.google.com/gsi/'];
-      if (!csp || !connect[0] || connect.some((u) => !allowed.includes(u))) note(spec.html, `CSP connect-src가 구글 드라이브 외 주소를 허용함 (${connect.join(' ')})`);
+      // 외부 통신은 전부 막혀 있어야 한다 (보관함은 PC 파일로만 저장)
+      if (!csp || !/connect-src 'none'/.test(csp)) note(spec.html, 'CSP가 외부 통신(connect-src)을 막지 않음');
       const reqs = [];
       page.on('request', (r) => { if (!r.url().startsWith(base) && !/^(blob|data):/.test(r.url())) reqs.push(r.url()); });
       await page.click('#demoBtn');
