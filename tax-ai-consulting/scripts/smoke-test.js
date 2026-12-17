@@ -122,6 +122,9 @@ for (const spec of PAGES) {
           await page.selectOption('#fields [data-name="ctaKind"]', 'farm8');
           await page.click(spec.btn);
           await page.waitForTimeout(200);
+          // 두 갈래 버튼(상담 기록 저장 / 신고서로 이어가기)이 같은 크기로 한 줄에 나란히 있는지
+          const [bs, bo] = await Promise.all(['#saveConsultBtn', '#openReportBtn'].map((q) => page.locator(q).boundingBox()));
+          if (!bs || !bo || Math.abs(bs.width - bo.width) > 2 || Math.abs(bs.height - bo.height) > 2 || Math.abs(bs.y - bo.y) > 2) note(spec.html, `[transfer] 두 버튼 크기·줄이 맞지 않음 (${JSON.stringify([bs, bo])})`);
           // 「상담 기록으로 저장」 → 아래 보관함의 상담 기록 목록에 고객 이름과 함께 들어가는지
           await page.fill('#recClient', '가상고객');
           await page.click('#saveConsultBtn');
@@ -180,13 +183,13 @@ for (const spec of PAGES) {
       // 입력 화면 정리(2026-12-17): 주민번호 검증 표시 · 주소 칸 아래 법정동 찾기 · 지분 한 칸 · 음영 항목 안내 · 등기원인 접기
       const rrnSt = await page.getAttribute('#trForm [data-id-st="taxpayer.rrn"]', 'class').catch(() => '');
       if (!/\b(ok|warn)\b/.test(rrnSt || '')) note(spec.html, `주민번호 검증 표시가 나오지 않음 (${rrnSt})`);
-      // 법정동코드 직접 넣기는 주소마다 접힌 묶음 하나 — 그 안에서 동 이름으로 찾기 (2026-12-17 석제 님 요청)
-      if (await page.locator('#trForm [data-addr-box="asset"] .bjd-find').isVisible()) note(spec.html, '동 이름으로 찾기가 접히지 않고 따로 보임');
-      await page.click('#trForm details[data-fold="code-asset"] > summary');
-      await page.fill('#bjdq_asset', '사직동');
-      await page.waitForTimeout(150);
-      if (!(await page.locator('#trForm [data-bjd-res="asset"] [data-bjd-pick]').count())) note(spec.html, '동 이름으로 찾기 결과가 나오지 않음');
-      await page.fill('#bjdq_asset', '');
+      // 주소는 칸마다 「주소 검색」 하나만 — 법정동코드 직접 넣기 칸·동 이름 찾기는 없앴다 (2026-12-17 석제 님 요청)
+      if (await page.locator('#trForm [data-p$="Addr.bjdCode"], #trForm .bjd-find, #trForm [data-fold^="code-"]').count()) note(spec.html, '법정동코드 직접 넣기가 아직 화면에 있음');
+      for (const w of ['taxpayer', 'asset']) {
+        if ((await page.locator(`#trForm [data-addr-box="${w}"] [data-kakao-addr]`).count()) !== 1) note(spec.html, `${w} 주소에 주소 검색 버튼이 하나가 아님`);
+      }
+      if (await page.locator('#trForm [data-p="taxpayer.email"], #trForm [data-p="asset.regNo"]').count()) note(spec.html, '없앤 칸(전자우편·부동산고유번호)이 보임');
+      if (!/✔/.test(await page.textContent('#trForm [data-addr-box="taxpayer"] .addr-msg').catch(() => ''))) note(spec.html, '가상 예시 주소에서 법정동을 찾지 못함');
       // 세무대리인 고정값 (대한세무법인) — 처음부터 채워져 있고 접혀 있다
       if ((await page.inputValue('#trForm [data-p="agent.name"]').catch(() => '')) !== '대한세무법인') note(spec.html, '세무대리인 고정값(대한세무법인)이 채워지지 않음');
       if (await page.locator('#trForm details[data-fold$="-agent"][open]').count()) note(spec.html, '세무대리인 고정값 묶음이 처음부터 펼쳐져 있음');
@@ -202,7 +205,7 @@ for (const spec of PAGES) {
       pop.on('request', (r) => popReqs.push(r.url()));
       await pop.waitForEvent('close', { timeout: 5000 }).catch(() => note(spec.html, '카카오 주소 검색 창이 결과를 보낸 뒤 닫히지 않음'));
       await page.waitForTimeout(200);
-      const kCode = await page.inputValue('#trForm [data-p="efile.assetAddr.bjdCode"]').catch(() => '');
+      const kCode = ((await page.textContent('#trForm [data-addr-box="asset"] .addr-msg.ok').catch(() => '')) || '').match(/\d{10}/)?.[0] || '';
       const kLot = await page.inputValue('#trForm [data-p="efile.assetAddr.lot"]').catch(() => '');
       const kAddr = await page.inputValue('#trForm [data-p="asset.address"]').catch(() => '');
       if (kCode !== '4113510300' || kLot !== '7-7' || !kAddr.includes('가상로 1')) note(spec.html, `카카오 주소 검색 결과가 채워지지 않음 (${kCode}, ${kLot}, ${kAddr})`);
@@ -211,15 +214,23 @@ for (const spec of PAGES) {
       await page.waitForTimeout(300);
       const head = await page.textContent('#trResult .result-headline').catch(() => '');
       if (!/납부할 세액/.test(head || '')) note(spec.html, '신고서 결과가 표시되지 않음');
-      if (await page.locator('#trResult .chk-list li.error').count()) note(spec.html, '가상 예시에서 점검 오류가 나옴');
+      if (await page.locator('#trResult .ef-bad').count()) note(spec.html, `가상 예시에서 빨간 오류가 나옴 (${await page.textContent('#trResult .ef-bad').catch(() => '')})`);
       // 주민등록번호는 석제 님 요청(2026-12)으로 신고서 화면에 전체 표시한다
       const mainPane = await page.textContent('[data-pane="main"]');
       if (!/\d{6}-\d{7}/.test(mainPane)) note(spec.html, '신고서 화면에 주민등록번호가 표시되지 않음');
-      await page.click('#trTabs [data-tab="efile"]');
-      await page.click('#efileBtn');
-      await page.waitForTimeout(300);
+      // 「신고서 · 전자신고 파일 만들기」 한 번에 파일까지 (2026-12-17 석제 님 요청)
       const fname = await page.getAttribute('#efileLink', 'download').catch(() => null);
-      if (!/^\d{8}C116300\.01$/.test(fname || '')) note(spec.html, `전자신고 파일이 만들어지지 않음 (${await page.textContent('#efileOut').catch(() => '')})`);
+      if (!/^\d{8}C116300\.01$/.test(fname || '')) note(spec.html, `전자신고 파일이 함께 만들어지지 않음 (${await page.textContent('#efileBox').catch(() => '')})`);
+      // 신고서(법정 서식) PDF 저장 버튼이 전자신고 파일 내려받기 옆에 있어야 한다 (2026-12-17 석제 님 요청)
+      if (!(await page.locator('#efileBox .ef-actions #efileLink + #printFull').count())) note(spec.html, '신고서 PDF 저장 버튼이 전자신고 파일 옆에 없음');
+      // 빈 칸이 있으면 빨간 상자에 무엇이 빠졌는지 나오고, 누르면 그 칸으로 간다
+      await page.fill('#trForm [data-p="taxpayer.phone"]', '');
+      await page.click('#calcBtn');
+      await page.waitForTimeout(300);
+      if (!(await page.locator('#trResult .ef-bad [data-goto="taxpayer.phone"]').count())) note(spec.html, '빈 칸(전화번호)이 빨간 오류 상자에 나오지 않음');
+      if (await page.locator('#efileLink').count()) note(spec.html, '빈 칸이 있는데도 전자신고 파일 내려받기가 나옴');
+      const red = await page.evaluate(() => { const e = document.querySelector('.ef-bad-h'); return e ? getComputedStyle(e).color : ''; });
+      if (!/rgb\(1[5-9]\d|rgb\(2\d\d/.test(red)) note(spec.html, `오류 상자 글씨가 빨간색이 아님 (${red})`);
       const leak = await page.evaluate(() => ({ ls: localStorage.length, ss: sessionStorage.length, ck: document.cookie.length, url: location.search + location.hash }));
       if (leak.ls || leak.ss || leak.ck || leak.url) note(spec.html, `브라우저 저장소·주소에 값이 남음 ${JSON.stringify(leak)}`);
       if (reqs.length) note(spec.html, `외부 요청 ${reqs.length}건 — ${reqs[0]}`);

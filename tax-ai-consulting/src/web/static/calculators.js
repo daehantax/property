@@ -824,10 +824,11 @@ function calculate() {
         <label>고객 이름<input type="text" id="recClient" maxlength="30" placeholder="예: 홍길동" value="${esc(recClient)}"></label>
         <label>메모<input type="text" id="recMemo" maxlength="100" placeholder="예: 6월 잔금 예정, 1주택 확인 필요" value="${esc(recMemo)}"></label>
       </div>
-      <p><b>상담만</b> 했으면 「상담 기록으로 저장」, 이 계산으로 <b>신고</b>할 거면 「신고서 작성으로 이어가기」를 누르세요.
-      어느 쪽이든 아래 <b>보관함</b>에 남아, 나중에 고객 이름으로 찾아 그때 안내한 세액을 볼 수 있습니다.</p>
-      <button type="button" class="btn-primary" id="saveConsultBtn">💾 상담 기록으로 저장</button>
-      <button type="button" class="btn-sub" id="openReportBtn" style="margin-left:6px">${frameView === 'report' ? '↻ 신고서에 다시 반영' : '📝 신고서 작성으로 이어가기'}</button>
+      <p>어느 쪽을 눌러도 아래 <b>보관함</b>에 남아, 나중에 고객 이름으로 찾아 그때 안내한 세액을 볼 수 있습니다.</p>
+      <div class="rec-actions">
+        <button type="button" class="rec-act" id="saveConsultBtn"><span class="rec-act-t">💾 상담 기록으로 저장</span><span class="rec-act-s">상담만 했을 때 · 보관함에 세액을 남김</span></button>
+        <button type="button" class="rec-act rec-act-go" id="openReportBtn"><span class="rec-act-t">${reportBtnLabel()}</span><span class="rec-act-s">신고할 때 · 아래에서 신고서 → 전자신고 파일</span></button>
+      </div>
       <div id="recordMsg" class="rec-msg"></div></div>` : ''}
     <div class="disclaimer">※ 참고용 계산이며, 실제 신고 전 세무 전문가 확인이 필요합니다. (기준: 2026.5.10 시행분 ·
       <a href="law-updates.html#audit">엔진 세법 검증표 보기</a>)</div>
@@ -906,7 +907,8 @@ window.addEventListener('message', (e) => {
   else if (d.type === 'tr-view') {
     frameView = d.view === 'report' ? 'report' : 'box';
     const b = document.getElementById('openReportBtn');
-    if (b) b.textContent = frameView === 'report' ? '↻ 신고서에 다시 반영' : '📝 신고서 작성으로 이어가기';
+    const t = b?.querySelector('.rec-act-t');
+    if (t) t.textContent = reportBtnLabel();
   } else if (d.type === 'tr-saved') {
     const m = $('recordMsg');
     if (m) { m.textContent = String(d.text || '').slice(0, 200); m.className = `rec-msg ${d.ok ? 'ok' : 'wait'}`; }
@@ -933,10 +935,12 @@ $('calcTabs').addEventListener('click', (e) => {
   }
   renderForm();
 });
+function reportBtnLabel() { return frameView === 'report' ? '↻ 신고서에 다시 반영' : '📝 신고서 작성으로 이어가기'; }
 $('calcBtn').addEventListener('click', calculate);
 $('result').addEventListener('click', (e) => {
-  if (e.target.id === 'saveConsultBtn') saveConsult();
-  else if (e.target.id === 'openReportBtn') openReport();
+  const id = e.target.closest?.('button')?.id;
+  if (id === 'saveConsultBtn') saveConsult();
+  else if (id === 'openReportBtn') openReport();
 });
 $('result').addEventListener('input', (e) => {
   if (e.target.id === 'recClient') recClient = e.target.value;

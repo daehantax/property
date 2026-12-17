@@ -19,11 +19,21 @@
 <title>양도소득세 신고서 · 전자신고 파일 만들기</title>
 <link rel="stylesheet" href="styles-local.css">
 <style>
-  .tr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
+  /* 입력 칸: 칸 사이에 숨 쉴 간격을 두고, 묶음마다 카드 한 장 */
+  .tr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 18px; align-items: start; }
   .tr-grid .wide { grid-column: 1 / -1; }
-  .tr-sec { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
-  .tr-sec:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
-  .tr-sec > h2 { margin: 0 0 2px; font-size: 17px; color: #123a54; }
+  .tr-grid label, .addr-grid label, .addr-box > label { margin: 0 0 6px; font-size: 13.5px; color: #34495e; }
+  .tr-grid .tr-chk { margin: 0; min-height: 0; }
+  .tr-grid > div:has(> .tr-chk) { align-self: center; }
+  .tr-grid > div.wide:has(> .tr-chk) { align-self: start; }
+  .tr-form-panel { background: #f4f7fa; }
+  .tr-form-panel > .tr-tools { padding-bottom: 12px; border-bottom: 1px solid #e1e7ed; }
+  .tr-sec { margin-top: 16px; padding: 18px 20px 20px; background: #fff; border: 1px solid #e1e7ed; border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(18,58,84,.04); }
+  .tr-sec > h2 { margin: 0 0 14px; font-size: 16.5px; color: #123a54; display: flex; align-items: center; gap: 8px; }
+  .tr-sec > h2::before { content: ''; width: 4px; height: 17px; border-radius: 2px; background: var(--navy); }
+  .tr-sec > .tr-note { margin: -8px 0 12px; }
+  .tr-legend { margin: 0 0 4px; }
   .tr-note { font-size: 13px; color: #5f7180; margin: 3px 0 0; line-height: 1.6; }
   .tr-privacy { background: #eafaf1; border: 1px solid #a9dfbf; border-radius: 10px; padding: 10px 16px; font-size: 14px;
     color: #145a32; line-height: 1.7; margin: 0 0 16px; }
@@ -32,10 +42,10 @@
     color: #1b4f72; line-height: 1.65; margin: 0 0 16px; }
   .tr-warn { background: #fef5e7; border: 1px solid #f5cba7; border-radius: 10px; padding: 10px 14px; font-size: 14px;
     color: #7e5109; margin: 10px 0; line-height: 1.6; }
-  .tr-chk { display: flex; align-items: center; gap: 8px; font-weight: 400; margin-top: 12px; }
+  .tr-chk { display: flex; align-items: center; gap: 8px; font-weight: 400; margin-top: 12px; line-height: 1.5; }
   .tr-chk input { width: auto; }
-  .tr-row { display: grid; gap: 8px; align-items: end; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line);
-    border-radius: 10px; background: #fbfcfd; }
+  .tr-row { display: grid; gap: 10px 12px; align-items: end; margin-top: 10px; padding: 12px 14px; border: 1px solid #e3e9ef;
+    border-radius: 11px; background: #f8fafc; }
   .tr-row label { margin: 0 0 3px; font-size: 12.5px; }
   .tr-row.buyer { grid-template-columns: 1.1fr 1.4fr .9fr 1.1fr auto; align-items: start; }
   .tr-row.buyer .btn-del { align-self: center; }
@@ -80,17 +90,46 @@
     .tr-tools span#toolMsg { flex-basis: 100%; }
   }
   .req { color: #c0392b; font-weight: 700; margin-left: 2px; }
-  .addr-box { margin: 8px 0 4px; padding: 10px 14px 12px; background: #f6f9fc; border: 1px solid #d6e4ee; border-radius: 10px; }
-  .addr-title { font-weight: 700; color: #123a54; font-size: 13.5px; }
-  .addr-msg { margin: 4px 0 6px; font-size: 13.5px; color: #555; } .addr-msg.ok { color: #1e7e45; } .addr-msg.ng { color: #b03a2e; }
-  .kakao-find { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 4px; }
-  .kakao-find .tr-hint { font-size: 12.5px; color: #5f7180; }
-  .bjd-find label { font-size: 12.5px; margin: 6px 0 3px; }
-  .bjd-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-  .bjd-list .btn-sub { font-size: 12.5px; padding: 5px 9px; } .bjd-list small { color: #6b7c8a; margin-left: 4px; }
-  .tr-more { margin: 10px 0 2px; border: 1px dashed #c9d6e0; border-radius: 10px; padding: 6px 12px; background: #fbfcfd; }
-  .tr-more > summary { cursor: pointer; font-size: 13px; color: #355b74; padding: 4px 0; }
-  .tr-more[open] > summary { margin-bottom: 4px; }
+  /* 주소 한 덩어리: 주소 칸 + 주소 검색 → 법정동 확인 한 줄 → 지번·건물명·동·호 */
+  .addr-box { padding: 14px 16px 16px; background: #f6f9fc; border: 1px solid #dbe6ef; border-radius: 12px; }
+  .addr-line { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+  .addr-line input { flex: 1 1 260px; min-width: 0; }
+  .addr-line .btn-sub { white-space: nowrap; }
+  .addr-line [data-kakao-addr] { background: var(--navy); border-color: var(--navy); color: #fff; }
+  .addr-msg { margin: 8px 0 12px; font-size: 13.5px; color: #6b7c8a; } .addr-msg.ok { color: #1e7e45; } .addr-msg.ng { color: #c0392b; font-weight: 600; }
+  .addr-code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; color: #5f7180; margin-left: 4px; }
+  .addr-grid { display: grid; grid-template-columns: 1.1fr 1.6fr .7fr .7fr auto; gap: 10px 12px; align-items: end; }
+  .addr-grid .tr-chk { margin: 0 0 10px; white-space: nowrap; }
+  @media (max-width: 700px) { .addr-grid { grid-template-columns: 1fr 1fr; } }
+  .tr-more { margin: 14px 0 0; border: 1px solid #e3e9ef; border-radius: 11px; padding: 2px 14px; background: #f8fafc; }
+  .tr-more > summary { cursor: pointer; font-size: 13.5px; color: #355b74; padding: 9px 0; list-style: none; }
+  .tr-more > summary::-webkit-details-marker { display: none; }
+  .tr-more > summary::before { content: '▸'; display: inline-block; width: 1.1em; color: #7f93a3; transition: transform .15s; }
+  .tr-more[open] > summary::before { transform: rotate(90deg); }
+  .tr-more[open] { padding-bottom: 14px; }
+  .tr-more[open] > summary { margin-bottom: 6px; }
+  /* 신고서 · 전자신고 파일 만들기 결과 */
+  .ef-bad { margin: 16px 0 6px; padding: 14px 18px; border: 2px solid #e74c3c; background: #fdf1f0; border-radius: 12px; color: #b03a2e; }
+  .ef-bad-h { font-size: 16.5px; font-weight: 800; color: #c0392b; }
+  .ef-bad-g { margin: 12px 0 4px; font-weight: 700; color: #a93226; font-size: 14px; } .ef-bad-g span { font-weight: 400; font-size: 12.5px; }
+  .ef-bad ul { margin: 4px 0 0 18px; padding: 0; } .ef-bad li { color: #c0392b; font-size: 14px; line-height: 1.65; margin: 2px 0; }
+  .ef-bad .chk-list { margin-left: 0; } .ef-bad .chk-list li { list-style: none; }
+  .ef-miss { padding: 6px 11px; border: 1px solid #e6a49c; border-radius: 8px; background: #fff; color: #c0392b; font-weight: 700;
+    font-size: 13.5px; cursor: pointer; font-family: inherit; }
+  .ef-miss:hover { border-color: #c0392b; background: #fff6f5; }
+  .ef-bad-foot { margin: 10px 0 0; font-size: 13px; color: #a93226; }
+  .ef-good { margin: 16px 0 6px; padding: 16px 18px; border: 2px solid #52be80; background: #f0faf4; border-radius: 12px; }
+  .ef-good-h { font-size: 16.5px; font-weight: 800; color: #1e7e45; margin-bottom: 10px; }
+  .ef-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .ef-dl, .ef-actions .btn-primary { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font-size: 15.5px; padding: 11px 20px; }
+  .ef-dl small { font-weight: 400; font-size: 12px; opacity: .85; }
+  .ef-actions .btn-sub { padding: 10px 14px; }
+  .ef-bad-pdf { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #f0b3ac; color: #5f7180; font-size: 13.5px; }
+  .ef-pdf-note { margin: 8px 0 0; }
+  .ef-steps { margin: 12px 0 4px 18px; padding: 0; font-size: 14px; line-height: 1.75; color: #24425a; }
+  .ef-steps code { background: #e4efe8; padding: 1px 6px; border-radius: 5px; }
+  .chk-fold { margin-top: 12px; }
+  #calcBtn { display: block; width: 100%; margin-top: 20px; padding: 15px 18px; font-size: 16.5px; border-radius: 12px; }
   .tr-hint { font-weight: 400; color: #6b7c8a; font-size: 12px; }
   .share { display: flex; align-items: center; gap: 6px; } .share input { width: 4.5em; text-align: center; } .share span { color: #6b7c8a; }
   .id-st { font-size: 12px; margin-top: 3px; min-height: 0; line-height: 1.4; }
@@ -174,8 +213,7 @@
     <b>전자신고 파일(.01)</b>을 만듭니다. 계산은 이 사이트의 양도소득세 계산 엔진과 같은 세율표·공제율을 씁니다.
   </p>
   <div class="tr-privacy">
-    <b>🔒 입력한 내용은 이 컴퓨터 밖으로 나가지 않습니다.</b> 계산과 파일 만들기는 이 브라우저 안에서만 하고, 외부 통신은 막혀 있습니다.
-    탭을 닫으면 화면의 입력은 사라지니, 남길 것은 보관함에 저장하세요.
+    🔒 <b>입력한 내용은 이 컴퓨터 밖으로 나가지 않습니다.</b> 탭을 닫으면 사라지니 남길 것은 보관함에 저장하세요.
   </div>
 
   <div class="panel" id="trBoxPanel">
@@ -186,11 +224,10 @@
 
   <div class="tr-report">
     <div class="tr-scope">
-      <b>작성 범위</b> — 국내 <b>주택 · 토지 · 건물 · 비사업용 토지 1건</b>의 예정신고 · 확정신고 · 수정신고 · 기한 후 신고 (2023.1.1 이후 양도분).
-      전자신고 파일은 <b>예정·확정 정기신고, 내국인 거주자, 감면 없는 건</b>만 만듭니다. 그 밖의 건(감면 · 수정 · 기한 후 · 주식 · 분양권 · 조합원입주권 · 여러 자산 묶음)은
-      아래 「홈택스 입력 순서표」대로 홈택스 화면에 직접 입력하세요.
+      국내 부동산 <b>1건</b>의 신고서를 만듭니다. 전자신고 파일은 <b>예정·확정 정기신고 · 내국인 거주자</b> 건만 만들고,
+      파일로 못 만드는 건(수정 · 기한 후 · 외국인 등)은 그 이유를 빨간 글씨로 알려 드립니다. 그때는 「홈택스 입력 순서표」대로 직접 입력하세요.
     </div>
-    <div class="panel">
+    <div class="panel tr-form-panel">
       <div class="tr-tools">
         <button type="button" class="btn-sub embed-only" id="backBoxBtn">← 보관함 목록</button>
         <button type="button" class="btn-primary" id="saveBtn" style="padding:8px 16px">💾 이 신고 건 저장</button>
@@ -201,7 +238,7 @@
       </div>
       <div id="trRecords"></div>
       <div id="trForm"></div>
-      <button type="button" class="btn-primary" id="calcBtn" style="margin-top:22px">신고서 작성하기</button>
+      <button type="button" class="btn-primary" id="calcBtn">📝 신고서 · 전자신고 파일 만들기</button>
     </div>
     <div id="trResult" hidden></div>
   </div>

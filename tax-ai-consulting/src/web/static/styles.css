@@ -377,6 +377,17 @@ body.print-result .print-target .result-headline .amount { font-size: 28px !impo
 .rec-inputs label { font-size: 13.5px; font-weight: 700; color: #34495e; display: flex; flex-direction: column; gap: 4px; }
 .rec-inputs input { padding: 8px 10px; font-size: 14.5px; }
 #recordBox p { font-size: 13.5px; line-height: 1.65; color: #47606f; margin: 0 0 10px; }
+/* 두 갈래(상담 기록 저장 / 신고서로 이어가기)를 같은 크기 카드 버튼으로 나란히 (2026-12-17 석제 님 요청) */
+.rec-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 4px; }
+.rec-act { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px 16px; border: 2px solid var(--navy); border-radius: 11px;
+  background: #fff; color: var(--navy); cursor: pointer; font-family: inherit; text-align: left; transition: background .12s, transform .05s; }
+.rec-act:hover { background: #eef3f8; }
+.rec-act:active { transform: translateY(1px); }
+.rec-act-go { background: var(--navy); color: #fff; }
+.rec-act-go:hover { background: var(--navy-d); }
+.rec-act-t { font-size: 16px; font-weight: 700; }
+.rec-act-s { font-size: 12.5px; font-weight: 500; opacity: .8; }
+@media (max-width: 600px) { .rec-actions { grid-template-columns: 1fr; } }
 .rec-msg { margin-top: 8px; font-size: 14px; font-weight: 600; color: #1a5276; }
 .rec-msg:empty { display: none; }
 .rec-msg.ok { color: #1e7b3c; } .rec-msg.wait { color: #9a5b0c; }
