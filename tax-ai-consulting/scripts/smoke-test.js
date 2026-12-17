@@ -122,6 +122,9 @@ for (const spec of PAGES) {
           await page.selectOption('#fields [data-name="ctaKind"]', 'farm8');
           await page.click(spec.btn);
           await page.waitForTimeout(200);
+          // 두 갈래 버튼(상담 기록 저장 / 신고서로 이어가기)이 같은 크기로 한 줄에 나란히 있는지
+          const [bs, bo] = await Promise.all(['#saveConsultBtn', '#openReportBtn'].map((q) => page.locator(q).boundingBox()));
+          if (!bs || !bo || Math.abs(bs.width - bo.width) > 2 || Math.abs(bs.height - bo.height) > 2 || Math.abs(bs.y - bo.y) > 2) note(spec.html, `[transfer] 두 버튼 크기·줄이 맞지 않음 (${JSON.stringify([bs, bo])})`);
           // 「상담 기록으로 저장」 → 아래 보관함의 상담 기록 목록에 고객 이름과 함께 들어가는지
           await page.fill('#recClient', '가상고객');
           await page.click('#saveConsultBtn');
