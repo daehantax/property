@@ -201,8 +201,6 @@ for (const spec of PAGES) {
       const kAddr = await page.inputValue('#trForm [data-p="asset.address"]').catch(() => '');
       if (kCode !== '4113510300' || kLot !== '7-7' || !kAddr.includes('가상로 1')) note(spec.html, `카카오 주소 검색 결과가 채워지지 않음 (${kCode}, ${kLot}, ${kAddr})`);
       if (popReqs.some((u) => /rrn|%EA%B0%80%EC%83%81%EC%96%91%EB%8F%84%EC%9D%B8/.test(u))) note(spec.html, '주소 검색 창 요청에 신고서 값이 실림');
-      await page.fill('#trForm [data-p="efile.assetAddr.aptDong"]', '105');
-      await page.fill('#trForm [data-p="efile.assetAddr.aptHo"]', '1005');
       await page.click('#calcBtn');
       await page.waitForTimeout(300);
       const head = await page.textContent('#trResult .result-headline').catch(() => '');
@@ -219,6 +217,7 @@ for (const spec of PAGES) {
       const leak = await page.evaluate(() => ({ ls: localStorage.length, ss: sessionStorage.length, ck: document.cookie.length, url: location.search + location.hash }));
       if (leak.ls || leak.ss || leak.ck || leak.url) note(spec.html, `브라우저 저장소·주소에 값이 남음 ${JSON.stringify(leak)}`);
       if (reqs.length) note(spec.html, `외부 요청 ${reqs.length}건 — ${reqs[0]}`);
+      page.once('dialog', (d) => d.accept());   // 입력을 고친 뒤라 「지울까요?」 확인창이 뜬다
       await page.click('#clearBtn');
       if (await page.inputValue('#f_taxpayer_rrn') !== '') note(spec.html, '모두 지우기 후 주민등록번호가 남음');
     } else if (spec.expectSelector) {
