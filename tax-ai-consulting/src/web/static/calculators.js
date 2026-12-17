@@ -853,9 +853,8 @@ function openArea() {
     area = document.createElement('div');
     area.id = 'reportArea';
     area.className = 'panel report-area';
-    area.innerHTML = `<div class="report-head"><h2>② 보관함 · 신고서</h2>
+    area.innerHTML = `<div class="report-head"><h2>② 보관함 · 신고서 · 전자신고 파일</h2>
       <p>상담 기록과 신고 건을 <b>내 PC의 보관함 파일 하나</b>에 모읍니다. 여기 넣은 인적사항은 이 브라우저 밖으로 나가지 않습니다.
-      <a href="transfer-report.html" target="_blank" rel="noopener">따로 열기</a> ·
       <button type="button" class="btn-sub" id="closeReportBtn">닫기</button></p></div>
       <iframe id="reportFrame" src="transfer-report.html#embed" title="양도세 보관함 · 신고서 · 전자신고 작성" style="width:100%;border:0;min-height:480px"></iframe>`;
     document.getElementById('calcArea').appendChild(area);

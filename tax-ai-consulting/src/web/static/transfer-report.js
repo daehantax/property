@@ -39,12 +39,16 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const get = (o, path) => path.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
 const set = (o, path, v) => { const ks = path.split('.'); const last = ks.pop(); let a = o; for (const k of ks) { a[k] ??= {}; a = a[k]; } a[last] = v; };
 
+// 세무대리인 고정값 — 대한세무법인 상호·사업자번호·전화 (석제 님 요청 2026-12-17). 새 신고 건에 늘 들어가고, 바꿀 때만 ⑧에서 펼쳐 고친다.
+// 관리번호·홈택스 ID는 고정값으로 두지 않는다(석제 님 요청) — 신고 건마다 ⑧에서 적는다.
+export const FIRM_AGENT = Object.freeze({ name: '대한세무법인', bizNo: '129-81-68431', mgmtNo: '', birth: '', phone: '031-783-8877' });
+
 // ── 상태: 메모리에만 둔다 ─────────────────────────────────────────────────────
 const blank = () => ({
   caseId: '',   // 보관함 안의 건 번호 (처음 저장할 때 붙는다)
   filing: { type: 'preliminary', byAgent: '1', eFile: true, filingDate: today(), payDate: '', burdenGift: false, baseReturn: 'preliminary' },
   taxpayer: { name: '', rrn: '', phone: '', email: '', address: '', foreigner: false, nonResident: false },
-  agent: { name: '', bizNo: '', mgmtNo: '', birth: '', phone: '' },
+  agent: { ...FIRM_AGENT },
   buyers: [{ name: '', rrn: '', shareNum: 1, shareDen: 1, relation: 'ZA' }],
   asset: { kind: '주택', saleDate: '', acquireDate: '', saleCause: '매매', acquireCause: '매매', address: '', regNo: '',
     landArea: '', bldgArea: '', shareNum: 1, shareDen: 1, unregistered: false },
@@ -102,6 +106,12 @@ const isHouse = () => S.asset.kind === '주택';
 const isInway = () => S.asset.kind === '입주권';
 const isOrigMember = () => isInway() && S.amounts.redev?.memberType !== 'successor';
 const byAgent = () => S.filing.byAgent === '1';
+/** 대리 신고인데 세무대리인 칸이 모두 비어 있으면(옛 저장 건 등) 고정값(상호·사업자번호·전화)을 넣는다 */
+export function fillFirmAgent(st) {
+  if (st.filing.byAgent !== '1') return st;
+  if (!['name', 'bizNo', 'mgmtNo', 'birth', 'phone'].some((k) => String(st.agent[k] ?? '').trim())) Object.assign(st.agent, FIRM_AGENT);
+  return st;
+}
 const lateOrAmended = () => S.filing.type === 'late' || S.filing.type === 'amended';
 const seniorShown = () => S.asset.kind === '주택' && String(S.asset.saleDate || '') >= '2027-01-01';
 const seniorOn = () => seniorShown() && !!S.adjust.senior?.apply;
@@ -233,14 +243,15 @@ const SECTIONS = [
     { p: 'adjust.installment', label: '분납할 세액 (비우면 분납 없음 · 「한도」는 max 입력)', type: 'text' },
   ] },
   { title: '⑧ 세무대리인', show: byAgent, note: '세무대리인 정보는 신고서 아래 칸과 전자신고 파일 머리 레코드에 들어갑니다.', fields: [
-    { p: 'agent.name', label: '성명(상호)', type: 'text' },
-    { p: 'agent.bizNo', label: '사업자등록번호', type: 'text', mode: 'numeric' },
+    { p: 'agent.name', label: '성명(상호)', type: 'text', fold: 'agent' },
+    { p: 'agent.bizNo', label: '사업자등록번호', type: 'text', mode: 'numeric', fold: 'agent' },
+    { p: 'agent.phone', label: '전화번호', type: 'text', mode: 'tel', fold: 'agent' },
     { p: 'agent.mgmtNo', label: '세무대리인 관리번호', type: 'text' },
     { p: 'agent.birth', label: '생년월일 8자리 (관리번호가 없을 때만)', type: 'text', mode: 'numeric' },
-    { p: 'agent.phone', label: '전화번호', type: 'text', mode: 'tel' },
+    { p: 'efile.userId', label: '홈택스 사용자 ID (파일을 올릴 때 로그인하는 ID)', type: 'text' },
   ] },
   { title: '⑨ 전자신고 파일에만 필요한 값', note: '홈택스 파일 변환신고에 올릴 파일을 만들 때만 씁니다. 주소의 법정동코드·지번은 ②·④의 주소 칸 바로 아래에서 채웁니다.', fields: [
-    { p: 'efile.userId', label: '홈택스 사용자 ID (파일을 올릴 때 로그인하는 ID)', type: 'text' },
+    { p: 'efile.userId', label: '홈택스 사용자 ID (파일을 올릴 때 로그인하는 ID — 본인 직접 신고면 납세자 ID)', type: 'text', show: () => !byAgent() },
     { p: 'efile.variant', label: '세율별내역(03) 줄 구성', type: 'select', options: [
       { value: 'office', label: '기본 — 실무 프로그램 견본과 같은 구성' }, { value: 'spec', label: '대체 — 파일설명서 본문 해석 구성' }] },
     { p: 'efile.saleReg.cause', label: '양도 — 등기원인', type: 'select', options: opt(REG_CAUSES), fold: 'reg' },
@@ -380,19 +391,17 @@ function addrBoxHtml(which) {
   const name = code.length === 10 && ix ? ix.nameOf.get(code) : '';
   const text = which === 'taxpayer' ? S.taxpayer.address : S.asset.address;
   let head;
-  if (addrMsg[which] && addrMsg[which].startsWith('✗')) head = `<div class="addr-msg ng">${esc(addrMsg[which])} — 아래 「동 이름으로 찾기」에서 골라 주세요.${code.length === 10 ? ` (지금 들어 있는 코드: ${code}${name ? ` ${esc(name)}` : ''})` : ''}</div>`;
+  if (addrMsg[which] && addrMsg[which].startsWith('✗')) head = `<div class="addr-msg ng">${esc(addrMsg[which])} — 「🔎 주소 검색」으로 찾거나 아래 「법정동코드 직접 넣기」를 펼쳐 주세요.${code.length === 10 ? ` (지금 들어 있는 코드: ${code}${name ? ` ${esc(name)}` : ''})` : ''}</div>`;
   else if (code.length === 10) head = `<div class="addr-msg ok">✔ 법정동: <b>${esc(name || '(코드표에 없는 코드 — 직접 넣은 값)')}</b> · 코드 ${code}${addrMsg[which] && addrMsg[which].startsWith('✔') && addrMsg[which].includes(' — ') ? ` <span class="tr-hint">${esc(addrMsg[which].split(' — ').slice(1).join(' — '))}</span>` : ''}</div>`;
-  else head = `<div class="addr-msg">${String(text || '').trim() ? '주소에서 법정동을 아직 찾지 못했습니다. 아래에서 동 이름으로 찾아 고르세요.' : '위 주소를 적으면 법정동코드를 자동으로 찾습니다.'}</div>`;
+  else head = `<div class="addr-msg">${String(text || '').trim() ? '주소에서 법정동을 아직 찾지 못했습니다. 「🔎 주소 검색」으로 찾거나 아래 「법정동코드 직접 넣기」에서 고르세요.' : '위 주소를 적으면 법정동코드를 자동으로 찾습니다.'}</div>`;
   const f = (k, label, extra = {}) => fieldHtml({ p: `${base}.${k}`, label, type: 'text', ...extra });
-  const codeOpen = code.length !== 10 && String(text || '').trim() && !ix;
+  // 주소를 적었는데 코드를 못 찾았으면 직접 넣기를 펼쳐 둔다
+  const codeOpen = code.length !== 10 && (String(text || '').trim() || bjdQuery[which]);
   return `<div class="wide addr-box" data-addr-box="${which}">
     <div class="addr-title">전자신고용 주소 코드${STAR}</div>
     ${head}
     <div class="kakao-find"><button type="button" class="btn-sub" data-kakao-addr="${which}">🔎 주소 검색 (카카오)</button>
       <span class="tr-hint">새 작은 창에서 도로명·건물명으로 찾아 고르면 주소·법정동코드·지번이 채워집니다. 그 창으로는 검색어만 가고 이름·주민번호는 가지 않습니다.</span></div>
-    ${ix ? `<div class="bjd-find"><label for="bjdq_${which}">또는 동 이름으로 찾기</label>
-      <input type="search" id="bjdq_${which}" data-bjd-q="${which}" value="${esc(bjdQuery[which])}" placeholder="예: 정자동 · 분당 정자 · 구이면 두현리" ${SAFE}>
-      <div data-bjd-res="${which}">${bjdResultsHtml(which)}</div></div>` : '<p class="tr-note">법정동코드표가 실려 있지 않아 자동으로 찾을 수 없습니다. 아래 「코드 직접 넣기」에 넣어 주세요.</p>'}
     <div class="tr-grid">
       ${f('lot', '지번 (예: 77-6)')}
       ${f('aptName', '아파트(건물)명')}
@@ -400,8 +409,11 @@ function addrBoxHtml(which) {
       ${f('aptHo', '호')}
       ${fieldHtml({ p: `${base}.mountain`, label: '지번이 「산」으로 시작', type: 'check' })}
     </div>
-    <details class="tr-more" data-fold="code-${which}"${codeOpen || foldOpen.has(`code-${which}`) ? ' open' : ''}><summary>법정동코드 직접 넣기 · 고치기</summary>
-      <div class="tr-grid">${f('bjdCode', '법정동코드 10자리 (행정표준코드관리시스템 code.go.kr)', { mode: 'numeric' })}</div></details>
+    <details class="tr-more" data-fold="code-${which}"${codeOpen || foldOpen.has(`code-${which}`) ? ' open' : ''}><summary>법정동코드 직접 넣기 — 주소 검색이 안 될 때만</summary>
+      ${ix ? `<div class="bjd-find"><label for="bjdq_${which}">동 이름으로 찾아 고르기</label>
+        <input type="search" id="bjdq_${which}" data-bjd-q="${which}" value="${esc(bjdQuery[which])}" placeholder="예: 정자동 · 분당 정자 · 구이면 두현리" ${SAFE}>
+        <div data-bjd-res="${which}">${bjdResultsHtml(which)}</div></div>` : ''}
+      <div class="tr-grid">${f('bjdCode', ix ? '또는 코드 10자리를 그대로 (행정표준코드관리시스템 code.go.kr)' : '법정동코드 10자리 (행정표준코드관리시스템 code.go.kr)', { mode: 'numeric' })}</div></details>
     ${ix ? `<p class="tr-note">코드표: ${esc(BJD_SOURCE?.source || '')}${BJD_SOURCE?.asOf ? ` (${esc(BJD_SOURCE.asOf)} 기준)` : ''} · 폐지된 동 제외 · 이 화면 안에서만 찾고 밖으로 보내지 않습니다.</p>` : ''}
   </div>`;
 }
@@ -469,6 +481,8 @@ const regSummary = () => {
 };
 const FOLDS = {
   more: { title: (n) => `선택 입력 ${n}칸 — 해당할 때만 펼쳐서 적으세요`, open: (fs) => fs.some((f) => { const v = get(S, f.p); return v === true || (typeof v === 'string' && v.trim() !== ''); }) },
+  agent: { title: () => `${[S.agent.name, S.agent.bizNo, S.agent.phone].filter(Boolean).join(' · ') || '비어 있음'} — 고정값으로 들어갑니다. 다른 대리인일 때만 펼쳐서 고치세요.`,
+    open: () => !String(S.agent.name || '').trim() },
   reg: { title: () => `등기원인 코드: ${regSummary()} — ④의 양도·취득 원인으로 자동으로 정해집니다. 등기부와 다를 때만 펼쳐서 고치세요.`,
     open: (fs) => { const miss = new Set(efileMissing(S).map((m) => m.p)); return fs.some((f) => miss.has(f.p)); } },
 };
@@ -520,6 +534,8 @@ function onInput(e) {
     if (e.type === 'input') { const pos = el.value.length - el.selectionStart; el.value = moneyText(v); const np = Math.max(el.value.length - pos, 0); el.setSelectionRange(np, np); }
   } else v = el.value;
   set(S, p, v);
+  // 대리 신고로 돌아오면 비어 있는 세무대리인 칸에 고정값을 넣는다
+  if (p === 'filing.byAgent' && v === '1') fillFirmAgent(S);
   // ④ 양도·취득 원인을 고르면 ⑨ 전자신고 등기원인도 같은 뜻의 코드로 맞춘다 (따로 고치면 둘이 어긋나 파일이 틀린다)
   if (p === 'asset.saleCause' || p === 'asset.acquireCause') {
     const side = p === 'asset.saleCause' ? 'sale' : 'acq';
@@ -535,7 +551,7 @@ function onInput(e) {
     rerenderKeepingFocus(p); return;
   }
   if (e.type === 'change' && /^efile\.(taxpayerAddr|assetAddr)\.bjdCode$/.test(p)) { addrMsg[p.includes('taxpayer') ? 'taxpayer' : 'asset'] = ''; rerenderKeepingFocus(p); return; }
-  if (e.type === 'change' && (RERENDER.has(p) || el.dataset.rerender)) rerenderKeepingFocus(p);
+  if (e.type === 'change' && (RERENDER.has(p) || el.dataset.rerender || p.startsWith('agent.') || p === 'efile.userId')) rerenderKeepingFocus(p);
 }
 
 /**
@@ -1109,7 +1125,7 @@ function recordRow(r) {
     <td><b>${esc(recName(r))}</b>${r.memo ? `<br><span class="tr-note">${esc(r.memo)}</span>` : ''}</td>
     <td class="c-hide">${recLine(r)}</td>
     <td style="white-space:nowrap"><b>${fmt(tax)}원</b><br><span class="tr-note">양도세 ${fmt(filed ? r.filing.transferTax : r.result.transferTax)} + 지방세 ${fmt(filed ? r.filing.localTax : r.result.localTax)}</span>${filed ? '<br><span class="tr-note">(신고한 세액)</span>' : ''}</td>
-    <td><span class="case-badge${STAGE_CLS[st]}">${esc(RECORD_STATUS[st].label)}</span></td>
+    <td><span class="case-badge${STAGE_CLS[st]}">${esc(st === 'planned' && !BOX.cases.some((c) => c.state?.activeRecordId === r.id) ? '지금 신고서에 불러옴' : RECORD_STATUS[st].label)}</span></td>
     <td style="white-space:nowrap">${st === 'filed' && !hasCase ? '' : `<button type="button" class="btn-sub" data-rec-report="${r.id}">${hasCase ? '신고서 열기' : '신고서 작성'}</button>`}
       ${r.status === 'filed' ? '' : ` <button type="button" class="btn-sub btn-danger" data-rec-del="${r.id}">지우기</button>`}</td></tr>`;
 }
@@ -1178,7 +1194,9 @@ function renderCases() {
     <div class="box-tabs"><button type="button" data-box-tab="records" class="${boxTab === 'records' ? 'on' : ''}">상담 기록 ${nRec}</button><button type="button" data-box-tab="cases" class="${boxTab === 'cases' ? 'on' : ''}">신고 건 ${nCase}</button>
       <input type="search" id="caseSearch" placeholder="고객 이름·날짜로 찾기" value="${esc(boxQuery)}"></div>
     ${boxTab === 'records'
-    ? `${recTable}<p style="margin:10px 0 0"><button type="button" class="btn-sub" id="recImportBtn" style="font-size:13px;padding:6px 10px">예전 계산 기록 파일(.json) 가져오기</button></p>`
+    ? `${recTable}<details class="tr-more" style="margin-top:10px"><summary>예전 계산 기록 파일 가져오기 (보관함 전에 내려받아 둔 .json 파일이 있을 때만)</summary>
+        <p class="tr-note">PC에 있는 .json 파일을 골라 상담 기록에 더합니다. 인터넷에서 가져오는 것은 없습니다.</p>
+        <button type="button" class="btn-sub" id="recImportBtn" style="font-size:13px;padding:6px 10px">.json 파일 고르기</button></details>`
     : `${caseTable}<p style="margin:10px 0 0"><button type="button" class="btn-sub" data-box="new">＋ 새 신고 건</button></p>`}`;
 }
 
@@ -1320,7 +1338,7 @@ function openCase(id, quiet) {
   if (!c) return;
   if (!quiet && c.id !== S.caseId && !confirmLeave()) return;
   const records = S.records;
-  S = mergeState(blank(), { ...c.state, records });
+  S = fillFirmAgent(mergeState(blank(), { ...c.state, records }));
   S.caseId = c.id;
   addrMsg = { taxpayer: '', asset: '' };
   resetResult(false); dirty = false;
@@ -1435,7 +1453,6 @@ function fillDemo() {
   S = blank(); S.records = records;
   addrMsg = { taxpayer: '', asset: '' };
   Object.assign(S.taxpayer, { name: '가상양도인', rrn: fakeRrn('700230', 1, '00000'), phone: '0200000000', address: '서울특별시 종로구 가상로 1 (가상동)' });
-  Object.assign(S.agent, { name: '가상세무사', bizNo: '0000000000', mgmtNo: 'T00000', phone: '0200000000' });
   S.buyers = [{ name: '가상양수인', rrn: fakeRrn('800230', 2, '00000'), shareNum: 1, shareDen: 1, relation: 'ZA' }];
   Object.assign(S.asset, { kind: '주택', saleDate: '2026-09-15', acquireDate: '2019-06-03', address: '서울특별시 종로구 가상로 77-6 가상아파트 105동 1005호', regNo: '', landArea: '', bldgArea: '84.97' });
   Object.assign(S.amounts, { salePrice: '800000000', sch3: [
@@ -1444,6 +1461,7 @@ function fillDemo() {
     { key: 'capRepair', amount: '50000000', vendor: '가상건설', bizNo: '0000000000', payDate: '2021-03-02', evidence: '03' },
     { key: 'saleBrokerFee', amount: '9000000', vendor: '가상공인중개사', bizNo: '0000000000', payDate: '2026-09-15', evidence: '01' }] });
   S.filing.filingDate = '2026-10-20';
+  S.agent.mgmtNo = 'T00000';   // 가상 관리번호 (세무대리인 상호·사업자번호·전화는 고정값 그대로)
   Object.assign(S.efile, { userId: 'virtualuser' });
   Object.assign(S.efile.taxpayerAddr, { bjdCode: '1111010100', lot: '1' });
   Object.assign(S.efile.assetAddr, { bjdCode: '1111011900', lot: '77-6', aptName: '가상아파트', aptDong: '105', aptHo: '1005' });

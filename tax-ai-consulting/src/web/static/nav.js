@@ -29,7 +29,7 @@
       key: 'transfer', label: '양도', icon: '📤', color: '#1a5276',
       desc: '양도소득세 계산과 비과세·중과 판정',
       tools: [
-        { href: 'index.html#transfer', label: '양도소득세 계산기', desc: '주택·토지·건물 · 달력으로 보유기간 · 필요경비 항목 · 개정안 비교',
+        { href: 'index.html#transfer', label: '양도소득세 계산기', desc: '주택·토지·건물 계산 → 그 아래에서 보관함 · 신고서 · 홈택스 전자신고 파일까지 한 화면에서',
           tabs: [{ href: 'index.html#transfer-reform' }, { href: 'index.html#single-ltr' }] },
         { href: 'transfer-heavy.html', label: '비과세·중과 판정기', desc: '다주택 중과 · 1세대1주택 · 수도권+지방 2주택 · 혼인 · 재건축을 한곳에서',
           tabs: JUDGE_TABS },
@@ -38,7 +38,6 @@
             { href: 'redev-transfer.html', label: '재건축·재개발 양도세 계산기' },
             { href: 'clearance-transfer.html', label: '개포래미안 청산금 (2019년 양도분)' },
           ] },
-        { href: 'transfer-report.html', label: '양도세 신고서·전자신고', desc: '별지 제84호서식 작성 · 홈택스 전자신고 파일 · 인적사항은 내 컴퓨터 안에서만 처리' },
         { href: 'regulated-areas.html', label: '규제지역 연혁', desc: '조정대상지역·투기과열지구·토지거래허가구역 연도별 지정·해제' },
       ],
     },
