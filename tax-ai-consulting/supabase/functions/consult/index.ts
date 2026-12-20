@@ -1,7 +1,7 @@
 // 상담 보고서 초안 생성 — Supabase Edge Function (서버에서만 실행)
 //
 // 브라우저 → (로그인 토큰) → 이 함수 → Claude API
-// · Anthropic API 키는 이 함수의 비밀 값(ANTHROPIC_API_KEY)에만 있고 브라우저로 나가지 않는다.
+// · Anthropic API 키는 이 함수의 비밀 값(property_tax_consult)에만 있고 브라우저로 나가지 않는다.
 // · 허용 계정 목록(allowed_users)에 있는 로그인 사용자만 쓸 수 있다.
 // · 요청을 받으면 상담 건을 '작성 중'으로 저장하고 바로 응답한 뒤, 뒤에서 보고서를 만들어 같은 행에 저장한다.
 //   화면은 그 행을 몇 초마다 다시 읽어 진행 상황을 보여 준다.
@@ -59,8 +59,9 @@ Deno.serve(async (req: Request) => {
   const clientRef = text(body.client_ref, 100);
   const taxKind = text(body.tax_kind, 50);
 
-  const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
-  if (!apiKey) return json(req, 503, { error: "서버에 ANTHROPIC_API_KEY 가 설정되어 있지 않습니다. Supabase 대시보드 → Edge Functions → Secrets 에 넣어 주세요." });
+  // 비밀 값 이름: property_tax_consult (Supabase 에 저장한 이름). 예전 이름 ANTHROPIC_API_KEY 도 읽는다.
+  const apiKey = Deno.env.get("property_tax_consult") ?? Deno.env.get("ANTHROPIC_API_KEY");
+  if (!apiKey) return json(req, 503, { error: "서버에 AI 키가 설정되어 있지 않습니다. Supabase 대시보드 → Edge Functions → Secrets 에 property_tax_consult 라는 이름으로 넣어 주세요." });
 
   // 4) 하루 사용량 상한
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
