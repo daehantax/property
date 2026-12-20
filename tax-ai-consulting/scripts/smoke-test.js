@@ -40,6 +40,7 @@ const PAGES = [
   { html: 'building-price.html', btn: '#calcBtn' },
   { html: 'transfer-report.html', report: true },
   { html: 'address-search.html', expectSelector: '#asMsg:not(:empty)' },   // 신고서에서 열지 않으면 안내만 보이고 카카오를 부르지 않는다
+  { html: 'consult.html', expectSelector: '#loginPanel:not([hidden])' },   // 로그인 전에는 로그인 칸만 보인다
   { html: 'aggr-home.html' },
   { html: 'scenarios.html' },
   { html: 'rental-lessor.html' },

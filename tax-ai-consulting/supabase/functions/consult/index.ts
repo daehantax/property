@@ -10,7 +10,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import Anthropic from "npm:@anthropic-ai/sdk@1.23.0";
 import { createClient } from "npm:@supabase/supabase-js@2.120.1";
-import { maskResidentNumbers, runConsult } from "https://raw.githubusercontent.com/daehantax/property/__ENGINE_COMMIT__/tax-ai-consulting/src/consult/run.js";
+import { maskResidentNumbers, runConsult } from "https://raw.githubusercontent.com/daehantax/property/1890758f81421ac9aa6ae3eaea14e3403cf77d71/tax-ai-consulting/src/consult/run.js";
 
 const ALLOWED_ORIGINS = ["https://daehantax.github.io", "http://localhost:3000", "http://127.0.0.1:3000"];
 const DAILY_LIMIT = 40;          // 계정당 하루 보고서 생성 상한 (비용 보호)
