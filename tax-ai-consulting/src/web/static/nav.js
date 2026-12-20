@@ -97,6 +97,13 @@
         { href: 'law-updates.html', label: '세법 동향 · 엔진 검증', desc: '계산기에 영향 주는 발표·법령·판결과 엔진 반영 여부' },
       ],
     },
+    {
+      key: 'consult', label: '상담', icon: '📝', color: '#1b4f72',
+      desc: '질의를 넣으면 계산 엔진과 웹 검색으로 상담 보고서 초안 작성 (로그인 필요)',
+      tools: [
+        { href: 'consult.html', label: '상담 보고서', desc: '질의 → 엔진 계산 + 최신 법령 확인 → 보고서 초안 · 수정 · 확정 · 인쇄 (허용 계정만)' }
+      ],
+    },
   ];
 
   const BRAND = '부동산 세무 도구';

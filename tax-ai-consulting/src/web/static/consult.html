@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  상담 보고서 (로그인한 허용 계정만 사용)
+  1) 이 페이지가 통신하는 곳은 상담 전용 Supabase 프로젝트 한 곳뿐이다 (아래 보안정책 connect-src).
+  2) AI(Claude) 호출은 Supabase 서버 함수가 한다. Anthropic API 키는 서버에만 있고 이 페이지에는 없다.
+     아래 스크립트에 들어 있는 Supabase 「공개용 키」는 공개해도 되는 키이고, 데이터는 로그인 + 행 단위 보안(RLS)으로 지킨다.
+  3) 주민등록번호는 입력하지 않는다. 실수로 넣어도 서버가 뒷자리를 가린 뒤 저장·전송한다.
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src https://szezeemmvmrbnpphqqso.supabase.co; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>상담 보고서 — 대한세무법인</title>
+<link rel="stylesheet" href="styles-local.css">
+<style>
+  [hidden] { display: none !important; }
+  .cs-layout { display: grid; grid-template-columns: 340px 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 900px) { .cs-layout { grid-template-columns: 1fr; } }
+  .cs-panel h2 { margin: 0 0 12px; font-size: 17px; color: #123a54; }
+  textarea { width: 100%; box-sizing: border-box; border: 1px solid #d3dae1; border-radius: 10px; padding: 11px 13px;
+    font: inherit; line-height: 1.6; resize: vertical; }
+  textarea:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px rgba(26, 82, 118, .14); }
+  .cs-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+  .btn-sub { padding: 9px 14px; border: 1px solid #b4c0cb; border-radius: 9px; background: #fff; color: #1a5276;
+    font-size: 14px; font-weight: 700; cursor: pointer; font-family: inherit; }
+  .btn-sub:hover { border-color: #1a5276; }
+  .btn-sub:disabled, .btn-primary:disabled { opacity: .5; cursor: default; }
+  .btn-danger { color: #943126; border-color: #e0c4c0; }
+  .cs-msg { margin: 12px 0 0; padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.6; }
+  .cs-msg.err { background: #fdecea; border: 1px solid #f1b5ae; color: #8a231a; }
+  .cs-msg.ok { background: #eaf7ef; border: 1px solid #b6e0c5; color: #145a32; }
+  .cs-msg.info { background: #eaf2f8; border: 1px solid #aed6f1; color: #1b4f72; }
+  .cs-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 420px; overflow: auto; }
+  .cs-list li { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; }
+  .cs-list button { display: block; width: 100%; text-align: left; background: #fff; border: 0; border-radius: 10px;
+    padding: 10px 12px; font: inherit; cursor: pointer; }
+  .cs-list button:hover, .cs-list li.on button { background: #eaf2f8; }
+  .cs-list b { display: block; font-size: 14.5px; color: #1b2733; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cs-list small { color: #5f7180; font-size: 12.5px; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; margin-right: 6px; }
+  .tag.running { background: #fef5e7; color: #7e5109; } .tag.draft { background: #eaf2f8; color: #1b4f72; }
+  .tag.final { background: #eaf7ef; color: #145a32; } .tag.error { background: #fdecea; color: #8a231a; }
+  .cs-empty { color: #74869a; text-align: center; padding: 70px 0; }
+  /* 우리 보고서 서식 */
+  .sheet { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 34px 38px; }
+  .sheet-head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #1a5276; padding-bottom: 12px; }
+  .sheet-head h1 { margin: 0; font-size: 24px; color: #123a54; letter-spacing: -0.02em; }
+  .sheet-head .firm { font-size: 15px; font-weight: 800; color: #1a5276; text-align: right; line-height: 1.5; }
+  .sheet-head .firm small { display: block; font-weight: 400; color: #5f7180; font-size: 12.5px; }
+  .sheet-meta { width: 100%; border-collapse: collapse; margin: 14px 0 6px; font-size: 14px; }
+  .sheet-meta th { width: 84px; text-align: left; background: #f1f6fa; color: #34495e; padding: 7px 10px; border: 1px solid #dfe6ec; }
+  .sheet-meta td { padding: 7px 10px; border: 1px solid #dfe6ec; }
+  .sheet-body { font-size: 15px; line-height: 1.75; color: #1b2733; }
+  .sheet-body h2 { font-size: 17.5px; color: #123a54; margin: 24px 0 8px; padding-left: 10px; border-left: 4px solid #1a5276; }
+  .sheet-body h3 { font-size: 15.5px; color: #1a5276; margin: 16px 0 6px; }
+  .sheet-body table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 14px; }
+  .sheet-body th, .sheet-body td { border: 1px solid #dfe6ec; padding: 7px 10px; }
+  .sheet-body th { background: #f1f6fa; text-align: left; }
+  .sheet-body td:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+  .sheet-body a { color: #1a5276; word-break: break-all; }
+  .sheet-src { margin-top: 22px; font-size: 13px; color: #47606f; }
+  .sheet-src h3 { font-size: 14px; margin: 0 0 4px; color: #34495e; }
+  .sheet-src ol { margin: 0; padding-left: 20px; } .sheet-src a { color: #1a5276; word-break: break-all; }
+  .sheet-foot { margin-top: 24px; padding-top: 10px; border-top: 1px solid #dfe6ec; font-size: 12.5px; color: #5f7180; line-height: 1.65; }
+  details.cs-calc { margin-top: 14px; } details.cs-calc summary { cursor: pointer; font-weight: 700; color: #1a5276; }
+  details.cs-calc pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12.5px; overflow: auto; max-height: 300px; }
+  @media print {
+    body * { visibility: hidden; }
+    .sheet, .sheet * { visibility: visible; }
+    .sheet { position: absolute; left: 0; top: 0; width: 100%; border: 0; padding: 0; }
+    .sheet-body h2 { break-after: avoid; } .sheet-body table, .sheet-body tr { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<nav class="topnav" data-page="consult"></nav>
+<script src="nav.js"></script>
+
+<div class="container">
+  <p class="page-intro">
+    고객 질의를 넣으면 <b>계산 엔진 + 최신 법령 웹 검색</b>으로 <b>상담 보고서 초안</b>을 만듭니다.
+    세액 숫자는 이 사이트의 계산 엔진이 계산한 값입니다. 초안은 반드시 검토·수정한 뒤 확정하세요.
+  </p>
+
+  <!-- 로그인 -->
+  <div class="panel cs-panel" id="loginPanel" hidden>
+    <h2>로그인</h2>
+    <p style="margin:0 0 8px;color:#47606f;font-size:14.5px">허용된 계정의 이메일로 로그인 링크를 보냅니다. 메일의 링크를 누르면 이 화면으로 돌아옵니다.</p>
+    <label for="loginEmail">이메일</label>
+    <input id="loginEmail" type="email" autocomplete="email" placeholder="name@example.com">
+    <div class="cs-row"><button class="btn-primary" id="loginBtn" type="button">로그인 링크 보내기</button></div>
+    <div id="loginMsg"></div>
+  </div>
+
+  <!-- 상담 화면 -->
+  <div id="app" hidden>
+    <div class="cs-row" style="margin:0 0 12px;justify-content:space-between">
+      <span id="whoami" style="font-size:14px;color:#47606f"></span>
+      <button class="btn-sub" id="logoutBtn" type="button">로그아웃</button>
+    </div>
+    <div class="cs-layout">
+      <div>
+        <div class="panel cs-panel">
+          <h2>새 상담</h2>
+          <label for="fClient">고객명</label>
+          <input id="fClient" maxlength="100" placeholder="예: 홍길동">
+          <label for="fKind">세목</label>
+          <select id="fKind">
+            <option value="">자동 판단</option><option>양도소득세</option><option>증여세</option><option>상속세</option>
+            <option>취득세</option><option>재산세·종합부동산세</option><option>기타</option>
+          </select>
+          <label for="fQuestion">질의 내용</label>
+          <textarea id="fQuestion" rows="10" maxlength="20000" placeholder="사실관계를 아는 만큼 적어 주세요.&#10;예: 2018.3. 8억에 산 서울 아파트(1세대1주택, 5년 거주)를 2026.9. 15억에 팔 예정. 양도세와 절세 방법은?"></textarea>
+          <p style="margin:6px 0 0;font-size:13px;color:#74869a">주민등록번호·계좌번호는 적지 마세요.</p>
+          <div class="cs-row"><button class="btn-primary" id="runBtn" type="button">보고서 초안 만들기</button></div>
+          <div id="runMsg"></div>
+        </div>
+        <div class="panel cs-panel" style="margin-top:16px">
+          <h2>상담 목록</h2>
+          <input id="fSearch" placeholder="고객명·질의 검색">
+          <ul class="cs-list" id="list"></ul>
+        </div>
+      </div>
+
+      <div>
+        <div class="panel cs-panel" id="viewPanel">
+          <div class="cs-empty" id="viewEmpty">왼쪽에서 새 상담을 만들거나 목록에서 고르세요.</div>
+          <div id="view" hidden>
+            <div class="cs-row" style="margin:0 0 14px">
+              <button class="btn-sub" id="editBtn" type="button">수정</button>
+              <button class="btn-sub" id="saveBtn" type="button" hidden>저장</button>
+              <button class="btn-sub" id="cancelBtn" type="button" hidden>취소</button>
+              <button class="btn-sub" id="finalBtn" type="button">확정</button>
+              <button class="btn-sub" id="printBtn" type="button">인쇄 · PDF 저장</button>
+              <button class="btn-sub btn-danger" id="delBtn" type="button">삭제</button>
+            </div>
+            <div id="viewMsg"></div>
+            <textarea id="editor" rows="28" hidden></textarea>
+            <div class="sheet" id="sheet">
+              <div class="sheet-head">
+                <h1>세무 상담 보고서</h1>
+                <div class="firm">대한세무법인<small>T. 031-783-8877</small></div>
+              </div>
+              <table class="sheet-meta"><tbody>
+                <tr><th>고객</th><td id="mClient"></td><th>세목</th><td id="mKind"></td></tr>
+                <tr><th>작성일</th><td id="mDate"></td><th>상태</th><td id="mStatus"></td></tr>
+              </tbody></table>
+              <div class="sheet-body" id="body"></div>
+              <div class="sheet-src" id="src" hidden><h3>참고한 웹 자료</h3><ol id="srcList"></ol></div>
+              <div class="sheet-foot">
+                본 보고서는 제공받은 사실관계와 작성일 현재 시행 중인 법령·해석을 기준으로 한 검토 의견입니다.
+                사실관계가 다르거나 법령·해석이 바뀌면 결론과 세액이 달라질 수 있으므로, 실제 신고·거래 전에 담당 세무사와 다시 확인하시기 바랍니다.
+              </div>
+            </div>
+            <details class="cs-calc" id="calcBox" hidden><summary>계산 엔진 실행 기록 (검토용 · 인쇄되지 않음)</summary><pre id="calcPre"></pre></details>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="consult.js"></script>
+</body>
+</html>
